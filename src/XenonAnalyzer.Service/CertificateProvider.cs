@@ -14,6 +14,15 @@ namespace XenonAnalyzer.Service;
 public static class CertificateProvider
 {
     /// <summary>
+    /// Windows'ta SChannel (TLS) bellek içi (ephemeral) anahtarlarla çalışmaz: el sıkışma hatası verir ve
+    /// bağlantı kapanır. Bu yüzden Windows'ta anahtar makine anahtar deposuna yüklenir (sertifika nesnesi
+    /// atılınca silinir); diğer platformlarda bellek içi anahtar kullanılır.
+    /// </summary>
+    private static X509KeyStorageFlags KeyFlags => OperatingSystem.IsWindows()
+        ? X509KeyStorageFlags.MachineKeySet
+        : X509KeyStorageFlags.EphemeralKeySet;
+
+    /// <summary>
     /// Sertifikayı yükler ve genel (public) kısmını %ProgramData%\XenonAnalyzer\public\xenon.cer olarak yazar
     /// (veri klasörü başka bir diske taşınmış olsa bile sabit konum).
     /// Masaüstü uygulaması bu dosyayla, bağlandığı sunucunun gerçekten bu servis olduğunu doğrular.
@@ -40,13 +49,13 @@ public static class CertificateProvider
         if (!string.IsNullOrWhiteSpace(web.CertificatePath))
         {
             logger?.LogInformation("Kullanıcı sertifikası yükleniyor: {Path}", web.CertificatePath);
-            return new X509Certificate2(web.CertificatePath, web.CertificatePassword, X509KeyStorageFlags.MachineKeySet | X509KeyStorageFlags.EphemeralKeySet);
+            return new X509Certificate2(web.CertificatePath, web.CertificatePassword, KeyFlags);
         }
 
         var path = Path.Combine(dataDirectory, "certs", "xenon-selfsigned.pfx");
         if (File.Exists(path))
         {
-            var existing = new X509Certificate2(path, (string?)null, X509KeyStorageFlags.MachineKeySet | X509KeyStorageFlags.EphemeralKeySet);
+            var existing = new X509Certificate2(path, (string?)null, KeyFlags);
             if (existing.NotAfter > DateTime.Now.AddDays(30)) return existing;
             logger?.LogWarning("Kendinden imzalı sertifikanın süresi dolmak üzere, yenisi üretiliyor.");
         }
@@ -55,7 +64,7 @@ public static class CertificateProvider
         var cert = CreateSelfSigned();
         File.WriteAllBytes(path, cert.Export(X509ContentType.Pfx));
         logger?.LogInformation("Kendinden imzalı sertifika üretildi: {Path}", path);
-        return new X509Certificate2(path, (string?)null, X509KeyStorageFlags.MachineKeySet | X509KeyStorageFlags.EphemeralKeySet);
+        return new X509Certificate2(path, (string?)null, KeyFlags);
     }
 
     private static X509Certificate2 CreateSelfSigned()
