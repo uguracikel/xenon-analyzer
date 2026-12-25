@@ -75,6 +75,9 @@ builder.Services.AddSingleton<AlertHostedService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<AlertHostedService>());
 
 builder.Services.AddSingleton<IngestHostedService>();
+builder.Services.AddSingleton<DeviceStore>();
+builder.Services.AddSingleton<DeviceService>();
+builder.Services.AddHostedService<DeviceStartupService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<IngestHostedService>());
 builder.Services.AddHostedService<RetentionHostedService>();
 

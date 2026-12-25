@@ -172,3 +172,12 @@ label.check { display: inline-flex; align-items: center; gap: 6px; cursor: point
 .form label.check { flex-direction: row; color: var(--text); }
 .form input, .form select { color: var(--text); }
 .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+/* ---------------------------------------------------------------- cihazlar */
+.devices { display: flex; flex-direction: column; gap: 12px; }
+.device { border: 1px solid var(--border); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 10px; background: var(--panel2); }
+.device-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+.device-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.device-actions > label:not(.check) { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+.ok-box { background: rgba(16, 185, 129, 0.12); color: var(--ok); padding: 10px 12px; border-radius: 8px; }
+ol.steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; }

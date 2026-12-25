@@ -9,7 +9,7 @@ namespace XenonAnalyzer.Data;
 /// </summary>
 public sealed class Database
 {
-    public const int SchemaVersion = 2;
+    public const int SchemaVersion = 3;
 
     private readonly DbProviderFactory _factory;
     private readonly string _connectionString;
@@ -65,6 +65,17 @@ public sealed class Database
                 await ExecAsync(conn, sql, ct, tx).ConfigureAwait(false);
             }
             await ExecAsync(conn, "INSERT INTO schema_info (version) VALUES (2);", ct, tx).ConfigureAwait(false);
+            await tx.CommitAsync(ct).ConfigureAwait(false);
+        }
+
+        if (current < 3)
+        {
+            await using var tx = await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+            foreach (var sql in Schema.V3)
+            {
+                await ExecAsync(conn, sql, ct, tx).ConfigureAwait(false);
+            }
+            await ExecAsync(conn, "INSERT INTO schema_info (version) VALUES (3);", ct, tx).ConfigureAwait(false);
             await tx.CommitAsync(ct).ConfigureAwait(false);
         }
     }
@@ -210,5 +221,27 @@ internal static class Schema
         );
         """,
         "CREATE INDEX ix_alerts_ts ON alerts (ts);",
+    ];
+
+    public static readonly string[] V3 =
+    [
+        """
+        CREATE TABLE devices (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            host TEXT NOT NULL,
+            port INTEGER NOT NULL DEFAULT 443,
+            syslog_source TEXT,             -- logların geldiği IP (boşsa host)
+            api_token TEXT,                 -- şifreli (DataProtection)
+            cert_thumbprint TEXT,           -- ilk bağlantıda sabitlenen sertifika (TOFU)
+            serial TEXT,
+            model TEXT,
+            version TEXT,
+            hostname TEXT,
+            last_check INTEGER,
+            last_status TEXT,
+            created INTEGER NOT NULL
+        );
+        """,
     ];
 }

@@ -12,6 +12,8 @@ namespace XenonAnalyzer.Service;
 
 public sealed record LoginRequest(string Username, string Password);
 public sealed record SetupRequest(string Username, string Password);
+public sealed record DeviceRequest(string Name, string Host, int? Port, string? SyslogSource, string? ApiToken);
+public sealed record ConfigureRequest(string? ServerIp, bool? Reliable, bool? Overwrite);
 
 public static class Api
 {
@@ -103,8 +105,8 @@ public static class Api
                     udpPort = ingest.Receiver?.BoundUdpPort,
                     tcpPorts = ingest.Receiver?.BoundTcpPorts,
                     activeTcp = ingest.Receiver?.ActiveTcpConnections ?? 0,
-                    allowAll = o.Syslog.AllowedSources.Count == 0,
-                    allowedSources = o.Syslog.AllowedSources,
+                    allowAll = (ingest.Receiver?.AllowedSources ?? o.Syslog.AllowedSources).Count == 0,
+                    allowedSources = ingest.Receiver?.AllowedSources ?? o.Syslog.AllowedSources,
                 },
                 ingest = new
                 {
@@ -225,6 +227,108 @@ public static class Api
             var result = await n.SendAllAsync(settings, alert, ct, force: true);
             return Results.Ok(new { result = result.Length == 0 ? "Etkin bildirim kanalı yok." : result });
         }).RequireAuthorization("admin").RequireRateLimiting("login");
+
+        // ------------------------------------------------------------ FortiGate cihazları
+        var devices = secured.MapGroup("/devices").RequireAuthorization("admin");
+
+        devices.MapGet("", async (DeviceStore store, IngestStats stats, CancellationToken ct) =>
+        {
+            var list = await store.ListAsync(ct);
+            var seen = stats.Devices;
+            return Results.Ok(list.Select(d => new
+            {
+                d.Id, d.Name, d.Host, d.Port, d.SyslogSource, hasToken = !string.IsNullOrEmpty(d.ApiTokenProtected),
+                certPinned = d.CertThumbprint is not null, d.Serial, d.Model, d.Version, d.Hostname, d.LastCheck, d.LastStatus,
+                suggestedServerIp = DeviceService.LocalIpFor(d.Host),
+                logs = seen.TryGetValue(d.EffectiveSyslogSource, out var s) ? new { s.Count, s.LastSeen } : null,
+            }));
+        });
+
+        devices.MapPost("", async (DeviceRequest req, DeviceStore store, DeviceService svc, ClaimsPrincipal user, HttpContext http, UserStore users, CancellationToken ct) =>
+        {
+            if (string.IsNullOrWhiteSpace(req.Name) || !System.Net.IPAddress.TryParse(req.Host?.Trim(), out _))
+                return Results.Problem("Ad ve geçerli bir IP adresi gerekli.", statusCode: 400);
+            if (!string.IsNullOrWhiteSpace(req.SyslogSource) && !System.Net.IPAddress.TryParse(req.SyslogSource.Trim(), out _))
+                return Results.Problem("Syslog kaynak IP'si geçersiz.", statusCode: 400);
+            var id = await store.AddAsync(new Device
+            {
+                Name = req.Name.Trim(), Host = req.Host!.Trim(), Port = Math.Clamp(req.Port ?? 443, 1, 65535),
+                SyslogSource = string.IsNullOrWhiteSpace(req.SyslogSource) ? null : req.SyslogSource.Trim(),
+                ApiTokenProtected = svc.Protect(req.ApiToken),
+            }, ct);
+            await svc.ApplyAllowListAsync(ct);
+            await users.WriteAuditAsync(user.Identity?.Name, ClientIp(http), "device-add", req.Host, ct);
+            return Results.Ok(new { id });
+        });
+
+        devices.MapPut("/{id:long}", async (long id, DeviceRequest req, DeviceStore store, DeviceService svc, ClaimsPrincipal user, HttpContext http, UserStore users, CancellationToken ct) =>
+        {
+            var d = await store.GetAsync(id, ct);
+            if (d is null) return Results.NotFound();
+            if (string.IsNullOrWhiteSpace(req.Name) || !System.Net.IPAddress.TryParse(req.Host?.Trim(), out _))
+                return Results.Problem("Ad ve geçerli bir IP adresi gerekli.", statusCode: 400);
+            if (d.Host != req.Host!.Trim() || d.Port != (req.Port ?? d.Port)) d.CertThumbprint = null; // adres değişti: sertifikayı yeniden öğren
+            d.Name = req.Name.Trim();
+            d.Host = req.Host.Trim();
+            d.Port = Math.Clamp(req.Port ?? d.Port, 1, 65535);
+            d.SyslogSource = string.IsNullOrWhiteSpace(req.SyslogSource) ? null : req.SyslogSource.Trim();
+            if (!string.IsNullOrWhiteSpace(req.ApiToken)) d.ApiTokenProtected = svc.Protect(req.ApiToken);
+            await store.UpdateAsync(d, ct);
+            await svc.ApplyAllowListAsync(ct);
+            await users.WriteAuditAsync(user.Identity?.Name, ClientIp(http), "device-update", d.Host, ct);
+            return Results.Ok();
+        });
+
+        devices.MapDelete("/{id:long}", async (long id, DeviceStore store, DeviceService svc, ClaimsPrincipal user, HttpContext http, UserStore users, CancellationToken ct) =>
+        {
+            await store.DeleteAsync(id, ct);
+            await svc.ApplyAllowListAsync(ct);
+            await users.WriteAuditAsync(user.Identity?.Name, ClientIp(http), "device-delete", id.ToString(), ct);
+            return Results.Ok();
+        });
+
+        devices.MapPost("/{id:long}/reset-cert", async (long id, DeviceStore store, CancellationToken ct) =>
+        {
+            var d = await store.GetAsync(id, ct);
+            if (d is null) return Results.NotFound();
+            d.CertThumbprint = null;
+            await store.UpdateAsync(d, ct);
+            return Results.Ok();
+        });
+
+        devices.MapPost("/{id:long}/test", async (long id, DeviceStore store, DeviceService svc, CancellationToken ct) =>
+        {
+            var d = await store.GetAsync(id, ct);
+            if (d is null) return Results.NotFound();
+            try
+            {
+                var st = await svc.TestAsync(d, ct);
+                return Results.Ok(new { ok = true, message = $"Bağlantı başarılı: {st.Hostname} ({st.Model}, {st.Version}, seri {st.Serial})" });
+            }
+            catch (FortiGateException ex)
+            {
+                return Results.Ok(new { ok = false, message = ex.Message });
+            }
+        });
+
+        devices.MapPost("/{id:long}/configure-syslog", async (long id, ConfigureRequest req, DeviceStore store, DeviceService svc, ClaimsPrincipal user, HttpContext http, UserStore users, CancellationToken ct) =>
+        {
+            var d = await store.GetAsync(id, ct);
+            if (d is null) return Results.NotFound();
+            var server = string.IsNullOrWhiteSpace(req.ServerIp) ? DeviceService.LocalIpFor(d.Host) : req.ServerIp.Trim();
+            if (server is null || !System.Net.IPAddress.TryParse(server, out _))
+                return Results.Problem("Xenon sunucusunun IP adresi belirlenemedi; elle girin.", statusCode: 400);
+            try
+            {
+                var msg = await svc.ConfigureSyslogAsync(d, server, req.Reliable ?? true, req.Overwrite ?? false, ct);
+                await users.WriteAuditAsync(user.Identity?.Name, ClientIp(http), "device-configure-syslog", $"{d.Host} → {server}", ct);
+                return Results.Ok(new { ok = true, message = msg });
+            }
+            catch (FortiGateException ex)
+            {
+                return Results.Ok(new { ok = false, message = ex.Message });
+            }
+        });
 
         secured.MapGet("/fortigate-setup", (HttpContext http, IOptions<AppOptions> opt) =>
         {

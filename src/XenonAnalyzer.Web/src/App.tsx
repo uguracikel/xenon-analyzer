@@ -5,10 +5,11 @@ import { Dashboard } from './pages/Dashboard';
 import { Events, type EventsConfig } from './pages/Events';
 import { Status } from './pages/Status';
 import { Alerts } from './pages/Alerts';
+import { Devices } from './pages/Devices';
 import { Loading } from './components/all';
 import { useApi } from './hooks';
 
-export type Page = 'dashboard' | 'alerts' | 'attacks' | 'logins' | 'scans' | 'vpn' | 'web' | 'explorer' | 'ip' | 'status';
+export type Page = 'dashboard' | 'alerts' | 'attacks' | 'logins' | 'scans' | 'vpn' | 'web' | 'explorer' | 'ip' | 'devices' | 'status';
 export type NavParams = Record<string, string | undefined>;
 export type Nav = (page: Page, params?: Record<string, string | number | undefined>) => void;
 
@@ -21,6 +22,7 @@ const MENU: { page: Page; label: string; icon: string }[] = [
   { page: 'vpn', label: 'VPN', icon: '🔒' },
   { page: 'web', label: 'Web Kullanımı', icon: '🌐' },
   { page: 'explorer', label: 'Log Gezgini', icon: '☰' },
+  { page: 'devices', label: 'Cihazlar', icon: '🛡' },
   { page: 'status', label: 'Sistem Durumu', icon: '⚙' },
 ];
 
@@ -141,6 +143,7 @@ export function App() {
   const content = route.page === 'dashboard' ? <Dashboard nav={nav} />
     : route.page === 'status' ? <Status />
     : route.page === 'alerts' ? <Alerts me={me} />
+    : route.page === 'devices' ? <Devices />
     : route.page === 'ip' ? <Events config={ipConfig} params={route.params} nav={nav} />
     : <Events config={CONFIGS[route.page]!} params={route.params} nav={nav} />;
 

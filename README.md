@@ -9,7 +9,7 @@ FortiGate güvenlik duvarlarından **syslog** ile log toplayan, saklayan ve Fort
 - **Masaüstü uygulaması (`XenonAnalyzer.exe`):** Paneli kendi penceresinde açar, sistem tepsisinde durur, servis durursa bildirim gösterir.
 - **Kurulum (`XenonAnalyzer-Setup-x.y.z.exe`):** Servisi kurar, güvenlik duvarı kurallarını ekler, yönetici hesabını oluşturur.
 
-> Durum: **v0.2 (geliştirme sürümü).** Şartnamenin ([docs/SPEC.md](docs/SPEC.md)) 1–4. ve 6. aşamaları ile 5. aşamanın büyük kısmı tamamlandı. Ayrıntılar için aşağıdaki "Yol haritası" bölümüne bakın.
+> Durum: **v0.3 (geliştirme sürümü).** Şartnamenin ([docs/SPEC.md](docs/SPEC.md)) 1–4. ve 6. aşamaları ile 5. aşamanın büyük kısmı tamamlandı. Ayrıntılar için aşağıdaki "Yol haritası" bölümüne bakın.
 
 ## Ekranlar
 
@@ -23,6 +23,7 @@ FortiGate güvenlik duvarlarından **syslog** ile log toplayan, saklayan ve Fort
 | VPN | IPsec ve SSL-VPN olayları, tünel açılış/kapanışları |
 | Web Kullanımı | Ziyaret edilen ve engellenen siteler, kategoriler |
 | Log Gezgini | Tüm loglarda filtreli arama, log ayrıntısı (tüm alanlar) |
+| Cihazlar | FortiGate ekleme, REST API ile bağlantı testi, tek tıkla syslog yapılandırması, otomatik izin listesi |
 | Sistem Durumu | Servis, log alma sayaçları, cihazlar, FortiGate syslog komutları |
 
 ## Proje yapısı

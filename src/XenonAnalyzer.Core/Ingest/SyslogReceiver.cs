@@ -45,7 +45,7 @@ public sealed class SyslogReceiver : IAsyncDisposable
     private readonly ChannelWriter<SyslogMessage> _writer;
     private readonly IngestStats _stats;
     private readonly Action<string>? _log;
-    private readonly HashSet<IPAddress> _allowed;
+    private volatile HashSet<IPAddress> _allowed;
     private readonly List<Task> _tasks = [];
     private readonly List<IDisposable> _sockets = [];
     private CancellationTokenSource? _cts;
@@ -57,12 +57,22 @@ public sealed class SyslogReceiver : IAsyncDisposable
         _writer = writer;
         _stats = stats;
         _log = log;
-        _allowed = options.AllowedSources
-            .Select(s => IPAddress.TryParse(s.Trim(), out var ip) ? ip : null)
-            .Where(ip => ip is not null)
-            .Select(ip => Normalize(ip!))
-            .ToHashSet();
+        _allowed = ParseList(options.AllowedSources);
     }
+
+    /// <summary>
+    /// İzinli kaynak listesini çalışırken değiştirir (ör. panelden cihaz eklenince).
+    /// Boş liste: her kaynaktan log kabul edilir.
+    /// </summary>
+    public void UpdateAllowedSources(IEnumerable<string> sources) => _allowed = ParseList(sources);
+
+    public IReadOnlyCollection<string> AllowedSources => _allowed.Select(a => a.ToString()).ToList();
+
+    private static HashSet<IPAddress> ParseList(IEnumerable<string> sources) => sources
+        .Select(s => IPAddress.TryParse(s.Trim(), out var ip) ? ip : null)
+        .Where(ip => ip is not null)
+        .Select(ip => Normalize(ip!))
+        .ToHashSet();
 
     /// <summary>Gerçekte bağlanılan portlar (port 0 verilirse işletim sisteminin atadığı port).</summary>
     public int? BoundUdpPort { get; private set; }
@@ -243,7 +253,11 @@ public sealed class SyslogReceiver : IAsyncDisposable
         }
     }
 
-    private bool IsAllowed(IPAddress source) => _allowed.Count == 0 || _allowed.Contains(source);
+    private bool IsAllowed(IPAddress source)
+    {
+        var allowed = _allowed;
+        return allowed.Count == 0 || allowed.Contains(source);
+    }
 
     private static IPAddress Normalize(IPAddress ip) => ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip;
 

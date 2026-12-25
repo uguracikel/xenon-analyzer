@@ -1,5 +1,9 @@
 # FortiGate'te Syslog'u Açma
 
+> **Kolay yol (v0.3+):** Panelde **Cihazlar** sayfasından FortiGate'i REST API anahtarıyla ekleyip
+> **Syslog'u yapılandır** düğmesine basın; aşağıdaki ayarların hepsi otomatik yapılır.
+> Anahtarın nasıl oluşturulacağı aynı sayfada anlatılıyor. Aşağıdaki adımlar elle yapmak isteyenler içindir.
+
 Xenon Analyzer'ın log alabilmesi için FortiGate'in loglarını Xenon sunucusuna göndermesi gerekir.
 Aşağıdaki komutları FortiGate web arayüzünde sağ üstteki **>_** (CLI Console) simgesinden çalıştırın.
 `<XENON_SUNUCU_IP>` yerine Xenon Analyzer'ın kurulu olduğu bilgisayarın IP adresini yazın.
