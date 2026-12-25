@@ -17,3 +17,4 @@ src/XenonAnalyzer.Service/wwwroot/
 data/
 TestResults/
 installer/Output/
+*.tsbuildinfo

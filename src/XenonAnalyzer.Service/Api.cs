@@ -155,6 +155,77 @@ public static class Api
         secured.MapGet("/parse-errors", async (int? limit, LogQuery q, CancellationToken ct)
             => Results.Ok((await q.GetParseErrorsAsync(limit ?? 100, ct)).Select(x => new { x.Received, x.Source, x.Error, x.Text })));
 
+        // ------------------------------------------------------------ alarmlar
+        secured.MapGet("/alerts", async (int? limit, bool? open, AlertStore store, CancellationToken ct) =>
+        {
+            var (rows, unack) = await store.ListAsync(limit ?? 200, open ?? false, ct);
+            return Results.Ok(new { unacknowledged = unack, rows });
+        });
+
+        secured.MapPost("/alerts/{id:long}/ack", async (long id, ClaimsPrincipal user, AlertStore store, CancellationToken ct)
+            => Results.Ok(new { updated = await store.AcknowledgeAsync(id, user.Identity?.Name ?? "?", ct) }));
+
+        secured.MapPost("/alerts/ack-all", async (ClaimsPrincipal user, AlertStore store, CancellationToken ct)
+            => Results.Ok(new { updated = await store.AcknowledgeAsync(null, user.Identity?.Name ?? "?", ct) }));
+
+        secured.MapGet("/alert-rules", (XenonAnalyzer.Core.Alerts.AlertEngine engine) => Results.Ok(engine.Rules));
+
+        secured.MapPut("/alert-rules", async (List<XenonAnalyzer.Core.Alerts.AlertRule> rules, ClaimsPrincipal user, HttpContext http,
+            XenonAnalyzer.Core.Alerts.AlertEngine engine, AlertStore store, UserStore users, CancellationToken ct) =>
+        {
+            foreach (var r in rules)
+            {
+                if (string.IsNullOrWhiteSpace(r.Name)) return Results.Problem("Kural adı boş olamaz.", statusCode: 400);
+                r.Threshold = Math.Clamp(r.Threshold, 1, 100_000);
+                r.WindowMinutes = Math.Clamp(r.WindowMinutes, 1, 24 * 60);
+                r.CooldownMinutes = Math.Clamp(r.CooldownMinutes, 0, 7 * 24 * 60);
+                r.SilentMinutes = Math.Clamp(r.SilentMinutes, 1, 24 * 60);
+            }
+            await store.SaveRulesAsync(rules, ct);
+            engine.SetRules(rules);
+            await users.WriteAuditAsync(user.Identity?.Name, ClientIp(http), "alert-rules", $"{rules.Count} kural kaydedildi", ct);
+            return Results.Ok(engine.Rules);
+        }).RequireAuthorization("admin");
+
+        secured.MapPost("/alert-rules/reset", async (ClaimsPrincipal user, HttpContext http, XenonAnalyzer.Core.Alerts.AlertEngine engine, AlertStore store, UserStore users, CancellationToken ct) =>
+        {
+            var rules = XenonAnalyzer.Core.Alerts.AlertEngine.DefaultRules();
+            await store.SaveRulesAsync(rules, ct);
+            engine.SetRules(rules);
+            await users.WriteAuditAsync(user.Identity?.Name, ClientIp(http), "alert-rules-reset", null, ct);
+            return Results.Ok(engine.Rules);
+        }).RequireAuthorization("admin");
+
+        secured.MapGet("/notifications", async (NotificationSettingsStore s, CancellationToken ct) => Results.Ok(await s.GetMaskedAsync(ct)))
+            .RequireAuthorization("admin");
+
+        secured.MapPut("/notifications", async (NotificationSettings body, ClaimsPrincipal user, HttpContext http, NotificationSettingsStore s, UserStore users, CancellationToken ct) =>
+        {
+            try
+            {
+                await s.SaveAsync(body, ct);
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.Problem(ex.Message, statusCode: 400);
+            }
+            await users.WriteAuditAsync(user.Identity?.Name, ClientIp(http), "notifications", null, ct);
+            return Results.Ok(await s.GetMaskedAsync(ct));
+        }).RequireAuthorization("admin");
+
+        secured.MapPost("/notifications/test", async (NotificationSettingsStore s, NotificationService n, CancellationToken ct) =>
+        {
+            var settings = await s.GetAsync(ct);
+            var alert = new XenonAnalyzer.Core.Alerts.Alert
+            {
+                Ts = DateTimeOffset.UtcNow, RuleId = "test", RuleName = "Test bildirimi", Level = XenonAnalyzer.Core.Alerts.AlertLevel.Info,
+                Message = "Bu bir test bildirimidir. Bu mesajı görüyorsanız bildirim kanalı doğru çalışıyor.",
+                FirstSeen = DateTimeOffset.UtcNow, LastSeen = DateTimeOffset.UtcNow,
+            };
+            var result = await n.SendAllAsync(settings, alert, ct, force: true);
+            return Results.Ok(new { result = result.Length == 0 ? "Etkin bildirim kanalı yok." : result });
+        }).RequireAuthorization("admin").RequireRateLimiting("login");
+
         secured.MapGet("/fortigate-setup", (HttpContext http, IOptions<AppOptions> opt) =>
         {
             var o = opt.Value;

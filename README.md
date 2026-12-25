@@ -9,7 +9,7 @@ FortiGate güvenlik duvarlarından **syslog** ile log toplayan, saklayan ve Fort
 - **Masaüstü uygulaması (`XenonAnalyzer.exe`):** Paneli kendi penceresinde açar, sistem tepsisinde durur, servis durursa bildirim gösterir.
 - **Kurulum (`XenonAnalyzer-Setup-x.y.z.exe`):** Servisi kurar, güvenlik duvarı kurallarını ekler, yönetici hesabını oluşturur.
 
-> Durum: **v0.1 (geliştirme sürümü).** Şartnamenin ([docs/SPEC.md](docs/SPEC.md)) 1–4. aşamaları ve 5. aşamanın büyük kısmı tamamlandı. Ayrıntılar için aşağıdaki "Yol haritası" bölümüne bakın.
+> Durum: **v0.2 (geliştirme sürümü).** Şartnamenin ([docs/SPEC.md](docs/SPEC.md)) 1–4. ve 6. aşamaları ile 5. aşamanın büyük kısmı tamamlandı. Ayrıntılar için aşağıdaki "Yol haritası" bölümüne bakın.
 
 ## Ekranlar
 
@@ -17,6 +17,7 @@ FortiGate güvenlik duvarlarından **syslog** ile log toplayan, saklayan ve Fort
 |---|---|
 | Genel Bakış | Saldırı/giriş/virüs sayaçları, zaman çizelgesi, en çok saldıran IP'ler, ülkeler, IPS imzaları, taranan portlar |
 | Saldırılar (IPS) | IPS olayları, şiddet, kaynak IP/ülke, en sık imzalar |
+| Alarmlar | Tetiklenen alarmlar (onaylama), kurallar (eşik/pencere/gruplama), Telegram / e-posta / webhook ayarları |
 | Giriş Denemeleri | Yönetim paneli ve VPN'e başarısız girişler (kaba kuvvet tespiti) |
 | Taramalar | FortiGate'in kendisine yapılan ve engellenen bağlantılar (`traffic/local` + `deny`) |
 | VPN | IPsec ve SSL-VPN olayları, tünel açılış/kapanışları |
@@ -87,10 +88,11 @@ XenonAnalyzer.Service.exe --version
 
 ## Sürüm yayımlama
 
-`v0.1.0` gibi bir etiket gönderildiğinde GitHub Actions testleri çalıştırır, her şeyi self-contained olarak yayımlar, `XenonAnalyzer-Setup-0.1.0.exe` dosyasını üretir ve bir GitHub Release oluşturur.
+Her gönderimde GitHub Actions testleri çalıştırır, her şeyi self-contained olarak yayımlar ve `XenonAnalyzer-Setup-<sürüm>.exe`
+dosyasını üretir (Actions → ilgili çalışma → Artifacts). `v0.2.0` gibi bir etiket gönderildiğinde ayrıca bir GitHub Release oluşturulur.
 
 ```bash
-git tag v0.1.0 && git push origin v0.1.0
+git tag v0.2.0 && git push origin v0.2.0
 ```
 
 ## Kapasite planlama
@@ -117,7 +119,7 @@ Simülatörle ölçülen değerler (gerçek trafikte değişir):
 - [x] 3. Log simülatörü (≈90.000+ log/sn ayrıştırma ölçüldü; hedef 5.000)
 - [x] 4. Web panel: giriş, Genel Bakış, Log Gezgini, Sistem Durumu
 - [~] 5. Analiz sayfaları (Saldırılar, Girişler, Taramalar, VPN, Web hazır; dünya haritası, virüs ve uygulama sayfaları eksik)
-- [ ] 6. Alarm motoru ve bildirimler (e-posta, Telegram, Windows, webhook)
+- [x] 6. Alarm motoru ve bildirimler: 7 hazır kural (kaba kuvvet, kritik IPS, virüs, yapılandırma değişikliği, cihaz sessiz…), Telegram, e-posta, webhook (Windows masaüstü bildirimi sonraki sürümde)
 - [ ] 7. FortiGate REST API ile otomatik engelleme
 - [ ] 8. PDF raporlar ve zamanlama
 - [ ] 9. Ayarlar sayfası (panelden), kullanıcı yönetimi, TOTP 2FA, PostgreSQL, İngilizce arayüz

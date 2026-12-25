@@ -63,6 +63,17 @@ builder.Services.AddSingleton(sp => new RetentionService(sp.GetRequiredService<D
 builder.Services.AddSingleton<LiveFeed>();
 builder.Services.AddSingleton<ILogObserver>(sp => sp.GetRequiredService<LiveFeed>());
 
+// Alarm motoru ve bildirimler
+builder.Services.AddHttpClient("notify", c => c.Timeout = TimeSpan.FromSeconds(20));
+builder.Services.AddSingleton<AlertStore>();
+builder.Services.AddSingleton(_ => new XenonAnalyzer.Core.Alerts.AlertEngine());
+builder.Services.AddSingleton<ILogObserver>(sp => sp.GetRequiredService<XenonAnalyzer.Core.Alerts.AlertEngine>());
+builder.Services.AddSingleton<NotificationSettingsStore>();
+builder.Services.AddSingleton<NotificationService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<NotificationService>());
+builder.Services.AddSingleton<AlertHostedService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<AlertHostedService>());
+
 builder.Services.AddSingleton<IngestHostedService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<IngestHostedService>());
 builder.Services.AddHostedService<RetentionHostedService>();
@@ -86,7 +97,10 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
         o.Events.OnRedirectToLogin = ctx => { ctx.Response.StatusCode = 401; return Task.CompletedTask; };
         o.Events.OnRedirectToAccessDenied = ctx => { ctx.Response.StatusCode = 403; return Task.CompletedTask; };
     });
-builder.Services.AddAuthorization();
+builder.Services.AddAuthorization(o =>
+{
+    o.AddPolicy("admin", p => p.RequireRole(UserStore.RoleAdmin));
+});
 
 builder.Services.AddRateLimiter(o =>
 {

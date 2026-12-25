@@ -156,3 +156,19 @@ pre.code { background: var(--panel2); border: 1px solid var(--border); border-ra
   .side nav { flex-direction: row; flex-wrap: wrap; }
   .grid2 { grid-template-columns: 1fr; }
 }
+
+/* ---------------------------------------------------------------- alarmlar */
+.badge { margin-left: auto; background: var(--danger); color: #fff; border-radius: 999px; font-size: 11px; font-weight: 700; padding: 1px 7px; }
+.pill.lvl-Critical { background: rgba(244, 63, 94, 0.15); color: var(--danger); border-color: transparent; }
+.pill.lvl-Warning { background: rgba(245, 158, 11, 0.15); color: var(--warn); border-color: transparent; }
+.pill.lvl-Info { background: rgba(96, 165, 250, 0.15); color: var(--info); border-color: transparent; }
+table.logs td.wrap { white-space: normal; min-width: 260px; max-width: none; overflow: visible; }
+table.alerts td.mono { white-space: nowrap; }
+table.alerts tr.acked td { opacity: 0.55; }
+table.rules td { vertical-align: middle; }
+label.check { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-weight: 500; }
+.form { display: flex; flex-direction: column; gap: 10px; }
+.form label { display: flex; flex-direction: column; gap: 5px; font-size: 13px; color: var(--muted); }
+.form label.check { flex-direction: row; color: var(--text); }
+.form input, .form select { color: var(--text); }
+.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }

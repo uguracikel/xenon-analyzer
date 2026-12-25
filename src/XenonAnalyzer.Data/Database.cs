@@ -9,7 +9,7 @@ namespace XenonAnalyzer.Data;
 /// </summary>
 public sealed class Database
 {
-    public const int SchemaVersion = 1;
+    public const int SchemaVersion = 2;
 
     private readonly DbProviderFactory _factory;
     private readonly string _connectionString;
@@ -57,7 +57,16 @@ public sealed class Database
             await tx.CommitAsync(ct).ConfigureAwait(false);
         }
 
-        // İleride: if (current < 2) { ... }
+        if (current < 2)
+        {
+            await using var tx = await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+            foreach (var sql in Schema.V2)
+            {
+                await ExecAsync(conn, sql, ct, tx).ConfigureAwait(false);
+            }
+            await ExecAsync(conn, "INSERT INTO schema_info (version) VALUES (2);", ct, tx).ConfigureAwait(false);
+            await tx.CommitAsync(ct).ConfigureAwait(false);
+        }
     }
 
     public long GetDatabaseSizeBytes()
@@ -177,5 +186,29 @@ internal static class Schema
             value TEXT
         );
         """,
+    ];
+
+    public static readonly string[] V2 =
+    [
+        """
+        CREATE TABLE alerts (
+            id INTEGER PRIMARY KEY,
+            ts INTEGER NOT NULL,
+            rule_id TEXT NOT NULL,
+            rule_name TEXT NOT NULL,
+            level INTEGER NOT NULL,
+            key TEXT,
+            count INTEGER NOT NULL,
+            first_seen INTEGER,
+            last_seen INTEGER,
+            country TEXT,
+            message TEXT NOT NULL,
+            acknowledged INTEGER NOT NULL DEFAULT 0,
+            ack_by TEXT,
+            ack_ts INTEGER,
+            notify_result TEXT
+        );
+        """,
+        "CREATE INDEX ix_alerts_ts ON alerts (ts);",
     ];
 }

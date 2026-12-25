@@ -4,14 +4,17 @@ import { Login } from './pages/Login';
 import { Dashboard } from './pages/Dashboard';
 import { Events, type EventsConfig } from './pages/Events';
 import { Status } from './pages/Status';
+import { Alerts } from './pages/Alerts';
 import { Loading } from './components/all';
+import { useApi } from './hooks';
 
-export type Page = 'dashboard' | 'attacks' | 'logins' | 'scans' | 'vpn' | 'web' | 'explorer' | 'ip' | 'status';
+export type Page = 'dashboard' | 'alerts' | 'attacks' | 'logins' | 'scans' | 'vpn' | 'web' | 'explorer' | 'ip' | 'status';
 export type NavParams = Record<string, string | undefined>;
 export type Nav = (page: Page, params?: Record<string, string | number | undefined>) => void;
 
 const MENU: { page: Page; label: string; icon: string }[] = [
   { page: 'dashboard', label: 'Genel Bakış', icon: '◉' },
+  { page: 'alerts', label: 'Alarmlar', icon: '🔔' },
   { page: 'attacks', label: 'Saldırılar (IPS)', icon: '⚔' },
   { page: 'logins', label: 'Giriş Denemeleri', icon: '🔑' },
   { page: 'scans', label: 'Taramalar', icon: '📡' },
@@ -123,6 +126,9 @@ export function App() {
     window.location.hash = `/${page}${q.toString() ? '?' + q.toString() : ''}`;
   }, []);
 
+  const alertsInfo = useApi<{ unacknowledged: number }>(me ? '/api/alerts?limit=1&open=true' : null, 20_000);
+  const openAlerts = alertsInfo.data?.unacknowledged ?? 0;
+
   const ipConfig = useMemo<EventsConfig>(() => ({
     title: `IP: ${route.params.ip ?? ''}`,
     description: 'Bu IP adresinin tüm kayıtları.',
@@ -134,6 +140,7 @@ export function App() {
 
   const content = route.page === 'dashboard' ? <Dashboard nav={nav} />
     : route.page === 'status' ? <Status />
+    : route.page === 'alerts' ? <Alerts me={me} />
     : route.page === 'ip' ? <Events config={ipConfig} params={route.params} nav={nav} />
     : <Events config={CONFIGS[route.page]!} params={route.params} nav={nav} />;
 
@@ -145,6 +152,7 @@ export function App() {
           {MENU.map((m) => (
             <a key={m.page} className={route.page === m.page ? 'on' : ''} onClick={() => nav(m.page)}>
               <span className="ico">{m.icon}</span>{m.label}
+              {m.page === 'alerts' && openAlerts > 0 && <span className="badge">{openAlerts > 99 ? '99+' : openAlerts}</span>}
             </a>
           ))}
         </nav>
