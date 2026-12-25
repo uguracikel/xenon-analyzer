@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Veri katmanı yalnızca System.Data.Common soyutlamalarını kullanır; somut sağlayıcı
+    (Microsoft.Data.Sqlite, ileride Npgsql) Service projesinde DbProviderFactory olarak verilir.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>XenonAnalyzer.Data</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\XenonAnalyzer.Core\XenonAnalyzer.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="XenonAnalyzer.Core.Tests" />
+  </ItemGroup>
+</Project>

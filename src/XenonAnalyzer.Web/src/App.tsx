@@ -1,0 +1,160 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { api, setUnauthorizedHandler, type Me } from './api';
+import { Login } from './pages/Login';
+import { Dashboard } from './pages/Dashboard';
+import { Events, type EventsConfig } from './pages/Events';
+import { Status } from './pages/Status';
+import { Loading } from './components/all';
+
+export type Page = 'dashboard' | 'attacks' | 'logins' | 'scans' | 'vpn' | 'web' | 'explorer' | 'ip' | 'status';
+export type NavParams = Record<string, string | undefined>;
+export type Nav = (page: Page, params?: Record<string, string | number | undefined>) => void;
+
+const MENU: { page: Page; label: string; icon: string }[] = [
+  { page: 'dashboard', label: 'Genel Bakış', icon: '◉' },
+  { page: 'attacks', label: 'Saldırılar (IPS)', icon: '⚔' },
+  { page: 'logins', label: 'Giriş Denemeleri', icon: '🔑' },
+  { page: 'scans', label: 'Taramalar', icon: '📡' },
+  { page: 'vpn', label: 'VPN', icon: '🔒' },
+  { page: 'web', label: 'Web Kullanımı', icon: '🌐' },
+  { page: 'explorer', label: 'Log Gezgini', icon: '☰' },
+  { page: 'status', label: 'Sistem Durumu', icon: '⚙' },
+];
+
+const CONFIGS: Partial<Record<Page, EventsConfig>> = {
+  attacks: {
+    title: 'Saldırılar (IPS)',
+    description: 'FortiGate IPS motorunun tespit ettiği ve engellediği saldırılar.',
+    kind: 'IpsAttack',
+    columns: [
+      { key: 'ts', label: 'Zaman' }, { key: 'severity', label: 'Şiddet' }, { key: 'attack', label: 'Saldırı' },
+      { key: 'srcIp', label: 'Kaynak', className: 'mono' }, { key: 'srcCountry', label: 'Ülke' },
+      { key: 'dstIp', label: 'Hedef', className: 'mono' }, { key: 'action', label: 'Aksiyon' },
+    ],
+    tops: [{ field: 'attack', label: 'Saldırı' }, { field: 'srcip', label: 'Kaynak IP' }, { field: 'srccountry', label: 'Ülke' }],
+  },
+  logins: {
+    title: 'Giriş Denemeleri',
+    description: 'Yönetim paneline ve VPN\'e yapılan başarısız giriş denemeleri. Aynı IP\'den çok sayıda deneme kaba kuvvet saldırısına işaret eder.',
+    kind: 'AdminLoginFailed,VpnLoginFailed',
+    columns: [
+      { key: 'ts', label: 'Zaman' }, { key: 'eventKind', label: 'Olay' }, { key: 'srcIp', label: 'Kaynak', className: 'mono' },
+      { key: 'srcCountry', label: 'Ülke' }, { key: 'user', label: 'Denenen kullanıcı' }, { key: 'reason', label: 'Neden' }, { key: 'summary', label: 'Ayrıntı' },
+    ],
+    tops: [{ field: 'srcip', label: 'Kaynak IP' }, { field: 'user', label: 'Kullanıcı adı' }, { field: 'srccountry', label: 'Ülke' }],
+  },
+  scans: {
+    title: 'Taramalar ve Engellenen Bağlantılar',
+    description: 'FortiGate\'in kendisine (yönetim, VPN ve diğer portlara) yapılıp engellenen bağlantılar.',
+    kind: 'LocalDenied',
+    columns: [
+      { key: 'ts', label: 'Zaman' }, { key: 'srcIp', label: 'Kaynak', className: 'mono' }, { key: 'srcCountry', label: 'Ülke' },
+      { key: 'dstPort', label: 'Port' }, { key: 'service', label: 'Servis' }, { key: 'action', label: 'Aksiyon' },
+    ],
+    tops: [{ field: 'srcip', label: 'Kaynak IP' }, { field: 'dstport', label: 'Port' }, { field: 'srccountry', label: 'Ülke' }],
+  },
+  vpn: {
+    title: 'VPN',
+    description: 'IPsec ve SSL-VPN bağlantıları, tünel açılış/kapanışları ve başarısız denemeler.',
+    category: 'EventVpn',
+    columns: [
+      { key: 'ts', label: 'Zaman' }, { key: 'eventKind', label: 'Olay' }, { key: 'srcIp', label: 'Uzak IP', className: 'mono' },
+      { key: 'srcCountry', label: 'Ülke' }, { key: 'user', label: 'Kullanıcı' }, { key: 'status', label: 'Durum' }, { key: 'summary', label: 'Ayrıntı' },
+    ],
+    tops: [{ field: 'remip', label: 'Uzak IP' }, { field: 'user', label: 'Kullanıcı' }, { field: 'action', label: 'Aksiyon' }],
+  },
+  web: {
+    title: 'Web Kullanımı',
+    description: 'Web filtre kayıtları: ziyaret edilen ve engellenen siteler.',
+    category: 'WebFilter',
+    columns: [
+      { key: 'ts', label: 'Zaman' }, { key: 'user', label: 'Kullanıcı' }, { key: 'srcIp', label: 'Kaynak', className: 'mono' },
+      { key: 'hostname', label: 'Site' }, { key: 'catDesc', label: 'Kategori' }, { key: 'action', label: 'Aksiyon' },
+    ],
+    tops: [{ field: 'hostname', label: 'Site' }, { field: 'catdesc', label: 'Kategori' }, { field: 'user', label: 'Kullanıcı' }],
+  },
+  explorer: { title: 'Log Gezgini', description: 'Tüm loglarda arama ve filtreleme.' },
+};
+
+function parseHash(): { page: Page; params: NavParams } {
+  const h = window.location.hash.replace(/^#\/?/, '');
+  const [p, q] = h.split('?');
+  const page = (MENU.some((m) => m.page === p) || p === 'ip' ? p : 'dashboard') as Page;
+  const params: NavParams = {};
+  new URLSearchParams(q ?? '').forEach((v, k) => (params[k] = v));
+  return { page, params };
+}
+
+export function App() {
+  const [me, setMe] = useState<Me | null>(null);
+  const [checking, setChecking] = useState(true);
+  const [needsSetup, setNeedsSetup] = useState(false);
+  const [route, setRoute] = useState(parseHash);
+  const [theme, setTheme] = useState<string>(() => {
+    try { return localStorage.getItem('xenon.theme') ?? 'dark'; } catch { return 'dark'; }
+  });
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try { localStorage.setItem('xenon.theme', theme); } catch { /* yok say */ }
+  }, [theme]);
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => setMe(null));
+    (async () => {
+      try {
+        const s = await api.get<{ needsSetup: boolean }>('/api/setup/status');
+        setNeedsSetup(s.needsSetup);
+        if (!s.needsSetup) setMe(await api.get<Me>('/api/auth/me'));
+      } catch {
+        setMe(null);
+      } finally {
+        setChecking(false);
+      }
+    })();
+    const onHash = () => setRoute(parseHash());
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+
+  const nav: Nav = useCallback((page, params) => {
+    const q = new URLSearchParams();
+    Object.entries(params ?? {}).forEach(([k, v]) => v !== undefined && v !== '' && q.set(k, String(v)));
+    window.location.hash = `/${page}${q.toString() ? '?' + q.toString() : ''}`;
+  }, []);
+
+  const ipConfig = useMemo<EventsConfig>(() => ({
+    title: `IP: ${route.params.ip ?? ''}`,
+    description: 'Bu IP adresinin tüm kayıtları.',
+    tops: [{ field: 'action', label: 'Aksiyon' }, { field: 'dstport', label: 'Hedef port' }, { field: 'attack', label: 'Saldırı' }],
+  }), [route.params.ip]);
+
+  if (checking) return <Loading />;
+  if (!me) return <Login setupMode={needsSetup} onLogin={(m) => { setNeedsSetup(false); setMe(m); }} />;
+
+  const content = route.page === 'dashboard' ? <Dashboard nav={nav} />
+    : route.page === 'status' ? <Status />
+    : route.page === 'ip' ? <Events config={ipConfig} params={route.params} nav={nav} />
+    : <Events config={CONFIGS[route.page]!} params={route.params} nav={nav} />;
+
+  return (
+    <div className="layout">
+      <aside className="side">
+        <div className="brand"><span className="logo">X</span> Xenon Analyzer</div>
+        <nav>
+          {MENU.map((m) => (
+            <a key={m.page} className={route.page === m.page ? 'on' : ''} onClick={() => nav(m.page)}>
+              <span className="ico">{m.icon}</span>{m.label}
+            </a>
+          ))}
+        </nav>
+        <div className="side-foot">
+          <button className="btn ghost small" type="button" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? '☀ Açık tema' : '☾ Koyu tema'}</button>
+          <div className="muted small">{me.username} ({me.role === 'admin' ? 'yönetici' : 'izleyici'})</div>
+          <button className="btn ghost small" type="button" onClick={async () => { await api.post('/api/auth/logout'); setMe(null); }}>Çıkış</button>
+        </div>
+      </aside>
+      <main className="main" key={route.page + theme + JSON.stringify(route.params)}>{content}</main>
+    </div>
+  );
+}

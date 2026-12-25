@@ -1,0 +1,181 @@
+using System.Data;
+using System.Data.Common;
+
+namespace XenonAnalyzer.Data;
+
+/// <summary>
+/// Veritabanı bağlantı fabrikası ve şema yönetimi (SQLite).
+/// Tek yazar bağlantısı + gerektiğinde açılan okuyucu bağlantılar kullanılır (WAL modu).
+/// </summary>
+public sealed class Database
+{
+    public const int SchemaVersion = 1;
+
+    private readonly DbProviderFactory _factory;
+    private readonly string _connectionString;
+
+    public Database(DbProviderFactory factory, string databasePath)
+    {
+        _factory = factory;
+        DatabasePath = databasePath;
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(databasePath))!);
+
+        var csb = _factory.CreateConnectionStringBuilder() ?? new DbConnectionStringBuilder();
+        csb["Data Source"] = databasePath;
+        csb["Pooling"] = true;
+        _connectionString = csb.ConnectionString;
+    }
+
+    public string DatabasePath { get; }
+
+    public async Task<DbConnection> OpenAsync(CancellationToken ct = default)
+    {
+        var conn = _factory.CreateConnection() ?? throw new InvalidOperationException("Veritabanı sağlayıcısı bağlantı oluşturamadı.");
+        conn.ConnectionString = _connectionString;
+        await conn.OpenAsync(ct).ConfigureAwait(false);
+        await ExecAsync(conn, "PRAGMA busy_timeout=10000; PRAGMA foreign_keys=ON;", ct).ConfigureAwait(false);
+        return conn;
+    }
+
+    /// <summary>Şemayı oluşturur veya günceller. Uygulama açılışında bir kez çağrılır.</summary>
+    public async Task InitializeAsync(CancellationToken ct = default)
+    {
+        await using var conn = await OpenAsync(ct).ConfigureAwait(false);
+        await ExecAsync(conn, "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA auto_vacuum=INCREMENTAL;", ct).ConfigureAwait(false);
+
+        await ExecAsync(conn, "CREATE TABLE IF NOT EXISTS schema_info (version INTEGER NOT NULL);", ct).ConfigureAwait(false);
+        var current = Convert.ToInt32(await ScalarAsync(conn, "SELECT COALESCE(MAX(version), 0) FROM schema_info;", ct).ConfigureAwait(false));
+
+        if (current < 1)
+        {
+            await using var tx = await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+            foreach (var sql in Schema.V1)
+            {
+                await ExecAsync(conn, sql, ct, tx).ConfigureAwait(false);
+            }
+            await ExecAsync(conn, "INSERT INTO schema_info (version) VALUES (1);", ct, tx).ConfigureAwait(false);
+            await tx.CommitAsync(ct).ConfigureAwait(false);
+        }
+
+        // İleride: if (current < 2) { ... }
+    }
+
+    public long GetDatabaseSizeBytes()
+    {
+        long size = 0;
+        foreach (var suffix in new[] { "", "-wal", "-shm" })
+        {
+            var f = new FileInfo(DatabasePath + suffix);
+            if (f.Exists) size += f.Length;
+        }
+        return size;
+    }
+
+    // ------------------------------------------------------------------ yardımcılar
+
+    internal static async Task<int> ExecAsync(DbConnection conn, string sql, CancellationToken ct, DbTransaction? tx = null, params (string Name, object? Value)[] parameters)
+    {
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = sql;
+        cmd.Transaction = tx;
+        foreach (var (name, value) in parameters) AddParam(cmd, name, value);
+        return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    internal static async Task<object?> ScalarAsync(DbConnection conn, string sql, CancellationToken ct, DbTransaction? tx = null, params (string Name, object? Value)[] parameters)
+    {
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = sql;
+        cmd.Transaction = tx;
+        foreach (var (name, value) in parameters) AddParam(cmd, name, value);
+        var r = await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
+        return r is DBNull ? null : r;
+    }
+
+    internal static DbParameter AddParam(DbCommand cmd, string name, object? value)
+    {
+        var p = cmd.CreateParameter();
+        p.ParameterName = name;
+        p.Value = value ?? DBNull.Value;
+        cmd.Parameters.Add(p);
+        return p;
+    }
+}
+
+internal static class Schema
+{
+    /// <summary>Logs tablosundaki kolonlar (id hariç), sırasıyla. LogWriter ve LogQuery bu listeyi kullanır.</summary>
+    public static readonly string[] LogColumns =
+    [
+        "ts", "received", "device", "category", "event_kind",
+        "devid", "devname", "vd", "logid", "type", "subtype", "eventtype", "level", "action",
+        "srcip", "srcport", "srcintf", "srccountry", "dstip", "dstport", "dstintf", "dstcountry",
+        "policyid", "service", "proto", "app", "appcat", "usr", "grp", "sentbyte", "rcvdbyte", "duration",
+        "attack", "attackid", "severity", "virus", "url", "hostname", "catdesc", "msg", "logdesc",
+        "remip", "tunneltype", "tunnelid", "status", "reason", "fields",
+    ];
+
+    public static readonly string[] V1 =
+    [
+        """
+        CREATE TABLE logs (
+            id          INTEGER PRIMARY KEY,
+            ts          INTEGER NOT NULL,   -- olay zamanı, Unix ms (UTC)
+            received    INTEGER NOT NULL,   -- alınma zamanı, Unix ms (UTC)
+            device      TEXT,               -- logu gönderen IP
+            category    INTEGER NOT NULL,   -- LogCategory
+            event_kind  INTEGER NOT NULL,   -- SecurityEventKind
+            devid TEXT, devname TEXT, vd TEXT, logid TEXT, type TEXT, subtype TEXT, eventtype TEXT, level TEXT, action TEXT,
+            srcip TEXT, srcport INTEGER, srcintf TEXT, srccountry TEXT,
+            dstip TEXT, dstport INTEGER, dstintf TEXT, dstcountry TEXT,
+            policyid INTEGER, service TEXT, proto INTEGER, app TEXT, appcat TEXT, usr TEXT, grp TEXT,
+            sentbyte INTEGER, rcvdbyte INTEGER, duration INTEGER,
+            attack TEXT, attackid INTEGER, severity TEXT, virus TEXT, url TEXT, hostname TEXT, catdesc TEXT,
+            msg TEXT, logdesc TEXT, remip TEXT, tunneltype TEXT, tunnelid TEXT, status TEXT, reason TEXT,
+            fields TEXT                     -- tüm alanlar (JSON)
+        );
+        """,
+        "CREATE INDEX ix_logs_ts ON logs (ts);",
+        "CREATE INDEX ix_logs_cat_ts ON logs (category, ts);",
+        "CREATE INDEX ix_logs_kind_ts ON logs (event_kind, ts) WHERE event_kind <> 0;",
+        "CREATE INDEX ix_logs_srcip_ts ON logs (srcip, ts);",
+        """
+        CREATE TABLE parse_errors (
+            id INTEGER PRIMARY KEY,
+            received INTEGER NOT NULL,
+            source TEXT,
+            error TEXT,
+            text TEXT
+        );
+        """,
+        "CREATE INDEX ix_parse_errors_received ON parse_errors (received);",
+        """
+        CREATE TABLE users (
+            id INTEGER PRIMARY KEY,
+            username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+            password_hash TEXT NOT NULL,
+            role TEXT NOT NULL DEFAULT 'admin',
+            created INTEGER NOT NULL,
+            last_login INTEGER,
+            failed_count INTEGER NOT NULL DEFAULT 0,
+            locked_until INTEGER
+        );
+        """,
+        """
+        CREATE TABLE audit_log (
+            id INTEGER PRIMARY KEY,
+            ts INTEGER NOT NULL,
+            username TEXT,
+            ip TEXT,
+            action TEXT NOT NULL,
+            detail TEXT
+        );
+        """,
+        """
+        CREATE TABLE settings (
+            key TEXT PRIMARY KEY,
+            value TEXT
+        );
+        """,
+    ];
+}

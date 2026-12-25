@@ -1,0 +1,256 @@
+using System.Diagnostics;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.Extensions.Options;
+using XenonAnalyzer.Core.Ingest;
+using XenonAnalyzer.Core.Models;
+using XenonAnalyzer.Core.Parsing;
+using XenonAnalyzer.Data;
+
+namespace XenonAnalyzer.Service;
+
+public sealed record LoginRequest(string Username, string Password);
+public sealed record SetupRequest(string Username, string Password);
+
+public static class Api
+{
+    public static void Map(WebApplication app)
+    {
+        var api = app.MapGroup("/api");
+
+        // ------------------------------------------------------------ açık uçlar
+        api.MapGet("/health", () => Results.Ok(new { status = "ok", version = typeof(Api).Assembly.GetName().Version?.ToString(3) }));
+
+        api.MapGet("/setup/status", async (UserStore users, CancellationToken ct)
+            => Results.Ok(new { needsSetup = !await users.AnyUserAsync(ct) }));
+
+        // İlk yönetici hesabı: yalnızca hiç kullanıcı yokken ve yalnızca bu bilgisayardan oluşturulabilir
+        api.MapPost("/setup", async (SetupRequest req, HttpContext http, UserStore users, CancellationToken ct) =>
+        {
+            if (!IsLocal(http)) return Results.Problem("İlk kurulum yalnızca sunucunun kendisinden yapılabilir.", statusCode: 403);
+            if (await users.AnyUserAsync(ct)) return Results.Problem("Kurulum zaten tamamlanmış.", statusCode: 409);
+            try
+            {
+                await users.CreateAsync(req.Username, req.Password, UserStore.RoleAdmin, ct);
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.Problem(ex.Message, statusCode: 400);
+            }
+            await users.WriteAuditAsync(req.Username, ClientIp(http), "setup", "İlk yönetici oluşturuldu", ct);
+            return Results.Ok();
+        }).RequireRateLimiting("login");
+
+        api.MapPost("/auth/login", async (LoginRequest req, HttpContext http, UserStore users, CancellationToken ct) =>
+        {
+            if (string.IsNullOrWhiteSpace(req.Username) || string.IsNullOrEmpty(req.Password))
+                return Results.Problem("Kullanıcı adı ve şifre gerekli.", statusCode: 400);
+
+            var (result, user) = await users.VerifyAsync(req.Username, req.Password, ct);
+            var ip = ClientIp(http);
+            switch (result)
+            {
+                case LoginResult.LockedOut:
+                    await users.WriteAuditAsync(req.Username, ip, "login-locked", null, ct);
+                    return Results.Problem("Çok fazla başarısız deneme. Hesap 15 dakika kilitlendi.", statusCode: 429);
+                case LoginResult.InvalidCredentials:
+                    await users.WriteAuditAsync(req.Username, ip, "login-failed", null, ct);
+                    return Results.Problem("Kullanıcı adı veya şifre hatalı.", statusCode: 401);
+            }
+
+            var claims = new List<Claim>
+            {
+                new(ClaimTypes.NameIdentifier, user!.Id.ToString()),
+                new(ClaimTypes.Name, user.Username),
+                new(ClaimTypes.Role, user.Role),
+            };
+            var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme));
+            await http.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, principal);
+            await users.WriteAuditAsync(user.Username, ip, "login", null, ct);
+            return Results.Ok(new { user.Username, user.Role, lastLogin = user.LastLogin });
+        }).RequireRateLimiting("login");
+
+        api.MapPost("/auth/logout", async (HttpContext http) =>
+        {
+            await http.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+            return Results.Ok();
+        });
+
+        // ------------------------------------------------------------ korumalı uçlar
+        var secured = api.MapGroup("").RequireAuthorization();
+
+        secured.MapGet("/auth/me", (ClaimsPrincipal user) => Results.Ok(new
+        {
+            username = user.Identity?.Name,
+            role = user.FindFirstValue(ClaimTypes.Role),
+        }));
+
+        secured.MapGet("/status", (IngestStats stats, Database db, IOptions<AppOptions> opt, IngestHostedService ingest) =>
+        {
+            var proc = Process.GetCurrentProcess();
+            var o = opt.Value;
+            return Results.Ok(new
+            {
+                version = typeof(Api).Assembly.GetName().Version?.ToString(3),
+                uptimeSeconds = (long)(DateTime.Now - proc.StartTime).TotalSeconds,
+                memoryMb = proc.WorkingSet64 / 1024 / 1024,
+                databaseBytes = db.GetDatabaseSizeBytes(),
+                dataDirectory = o.DataDirectory,
+                freeDiskBytes = FreeDisk(o.DataDirectory),
+                syslog = new
+                {
+                    udpPort = ingest.Receiver?.BoundUdpPort,
+                    tcpPorts = ingest.Receiver?.BoundTcpPorts,
+                    activeTcp = ingest.Receiver?.ActiveTcpConnections ?? 0,
+                    allowAll = o.Syslog.AllowedSources.Count == 0,
+                    allowedSources = o.Syslog.AllowedSources,
+                },
+                ingest = new
+                {
+                    stats.Received, stats.Parsed, stats.Written, stats.ParseErrors,
+                    stats.QueueDropped, stats.RejectedSource, stats.Oversized, stats.WriteErrors,
+                },
+                devices = stats.Devices.Select(d => new { ip = d.Key, count = d.Value.Count, lastSeen = d.Value.LastSeen }),
+            });
+        });
+
+        secured.MapGet("/dashboard", async (int? hours, LogQuery q, CancellationToken ct) =>
+        {
+            var h = Math.Clamp(hours ?? 24, 1, 24 * 90);
+            var to = DateTimeOffset.UtcNow;
+            return Results.Ok(await q.GetDashboardAsync(to.AddHours(-h), to, ct));
+        });
+
+        secured.MapGet("/logs", async ([AsParameters] LogSearchQuery s, LogQuery q, CancellationToken ct) =>
+        {
+            var (rows, total) = await q.SearchAsync(s.ToFilter(), ct);
+            return Results.Ok(new { total, page = s.Page ?? 1, rows });
+        });
+
+        secured.MapGet("/logs/{id:long}", async (long id, LogQuery q, CancellationToken ct) =>
+        {
+            var (rows, _) = await q.SearchAsync(new LogFilter { Id = id, IncludeFields = true, PageSize = 1 }, ct);
+            return rows.Count == 0 ? Results.NotFound() : Results.Ok(rows[0]);
+        });
+
+        secured.MapGet("/top/{field}", async (string field, [AsParameters] LogSearchQuery s, int? limit, LogQuery q, CancellationToken ct) =>
+        {
+            try
+            {
+                return Results.Ok(await q.GetTopAsync(field, s.ToFilter(), limit ?? 20, ct));
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.Problem(ex.Message, statusCode: 400);
+            }
+        });
+
+        secured.MapGet("/live", (int? max, LiveFeed feed) => Results.Ok(feed.Snapshot(max ?? 100).Select(e => new
+        {
+            ts = e.Timestamp, e.SourceDevice, category = e.Category.ToString(), kind = SecurityEventClassifier.Classify(e).ToString(),
+            e.Type, e.Subtype, e.Action, e.SrcIp, e.SrcCountry, e.DstIp, e.DstPort, e.User, e.Attack, e.Virus, e.Hostname, e.LogDesc, e.Msg,
+        })));
+
+        secured.MapGet("/parse-errors", async (int? limit, LogQuery q, CancellationToken ct)
+            => Results.Ok((await q.GetParseErrorsAsync(limit ?? 100, ct)).Select(x => new { x.Received, x.Source, x.Error, x.Text })));
+
+        secured.MapGet("/fortigate-setup", (HttpContext http, IOptions<AppOptions> opt) =>
+        {
+            var o = opt.Value;
+            var server = http.Connection.LocalIpAddress?.MapToIPv4().ToString() ?? "<XENON_SUNUCU_IP>";
+            var tcp = o.Syslog.TcpPorts.Contains(601);
+            return Results.Text($"""
+                config log syslogd setting
+                    set status enable
+                    set server "{server}"
+                    set mode {(tcp ? "reliable" : "udp")}
+                    set port {(tcp ? 601 : o.Syslog.UdpPort)}
+                    set facility local7
+                    set format default
+                end
+
+                config log syslogd filter
+                    set severity information
+                    set forward-traffic enable
+                    set local-traffic enable
+                end
+
+                config log setting
+                    set local-in-deny-unicast enable
+                end
+                """, "text/plain; charset=utf-8");
+        });
+    }
+
+    private static bool IsLocal(HttpContext http)
+    {
+        var remote = http.Connection.RemoteIpAddress;
+        return remote is not null && System.Net.IPAddress.IsLoopback(remote);
+    }
+
+    private static string? ClientIp(HttpContext http) => http.Connection.RemoteIpAddress?.ToString();
+
+    private static long? FreeDisk(string path)
+    {
+        try
+        {
+            var root = Path.GetPathRoot(Path.GetFullPath(path));
+            return root is null ? null : new DriveInfo(root).AvailableFreeSpace;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+}
+
+/// <summary>/api/logs ve /api/top sorgu parametreleri.</summary>
+public sealed class LogSearchQuery
+{
+    public int? Hours { get; set; }
+    public DateTimeOffset? From { get; set; }
+    public DateTimeOffset? To { get; set; }
+    public string? Category { get; set; }
+    public string? Kind { get; set; }
+    public string? SrcIp { get; set; }
+    public string? DstIp { get; set; }
+    public int? DstPort { get; set; }
+    public string? User { get; set; }
+    public string? Action { get; set; }
+    public string? Country { get; set; }
+    public string? Device { get; set; }
+    public string? Q { get; set; }
+    public int? Page { get; set; }
+    public int? PageSize { get; set; }
+    public bool? Fields { get; set; }
+
+    public LogFilter ToFilter()
+    {
+        var to = To ?? DateTimeOffset.UtcNow;
+        var from = From ?? (Hours is > 0 ? to.AddHours(-Hours.Value) : to.AddHours(-24));
+        return new LogFilter
+        {
+            From = from,
+            To = to,
+            Categories = ParseEnums<LogCategory>(Category),
+            EventKinds = ParseEnums<SecurityEventKind>(Kind),
+            SrcIp = SrcIp, DstIp = DstIp, DstPort = DstPort, User = User, Action = Action, Country = Country, Device = Device,
+            Text = Q,
+            Page = Page ?? 1,
+            PageSize = PageSize ?? 100,
+            IncludeFields = Fields ?? false,
+        };
+    }
+
+    private static T[]? ParseEnums<T>(string? csv) where T : struct, Enum
+    {
+        if (string.IsNullOrWhiteSpace(csv)) return null;
+        var list = new List<T>();
+        foreach (var part in csv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (Enum.TryParse<T>(part, ignoreCase: true, out var v)) list.Add(v);
+        }
+        return list.Count == 0 ? null : list.ToArray();
+    }
+}

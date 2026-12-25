@@ -1,0 +1,123 @@
+<p align="center"><img src="docs/logo.png" width="96" alt="Xenon Analyzer"></p>
+
+# Xenon Analyzer
+
+FortiGate güvenlik duvarlarından **syslog** ile log toplayan, saklayan ve FortiAnalyzer benzeri paneller sunan, **kurulumlu bir Windows uygulaması**.
+
+- **Windows servisi:** Arka planda log toplar (UDP/TCP 514, FortiGate "reliable" modu için TCP 601), ayrıştırır ve SQLite veritabanına yazar.
+- **Web panel:** `https://<sunucu>:8443` adresinden, ağdaki her bilgisayardan erişilebilir.
+- **Masaüstü uygulaması (`XenonAnalyzer.exe`):** Paneli kendi penceresinde açar, sistem tepsisinde durur, servis durursa bildirim gösterir.
+- **Kurulum (`XenonAnalyzer-Setup-x.y.z.exe`):** Servisi kurar, güvenlik duvarı kurallarını ekler, yönetici hesabını oluşturur.
+
+> Durum: **v0.1 (geliştirme sürümü).** Şartnamenin ([docs/SPEC.md](docs/SPEC.md)) 1–4. aşamaları ve 5. aşamanın büyük kısmı tamamlandı. Ayrıntılar için aşağıdaki "Yol haritası" bölümüne bakın.
+
+## Ekranlar
+
+| Sayfa | İçerik |
+|---|---|
+| Genel Bakış | Saldırı/giriş/virüs sayaçları, zaman çizelgesi, en çok saldıran IP'ler, ülkeler, IPS imzaları, taranan portlar |
+| Saldırılar (IPS) | IPS olayları, şiddet, kaynak IP/ülke, en sık imzalar |
+| Giriş Denemeleri | Yönetim paneli ve VPN'e başarısız girişler (kaba kuvvet tespiti) |
+| Taramalar | FortiGate'in kendisine yapılan ve engellenen bağlantılar (`traffic/local` + `deny`) |
+| VPN | IPsec ve SSL-VPN olayları, tünel açılış/kapanışları |
+| Web Kullanımı | Ziyaret edilen ve engellenen siteler, kategoriler |
+| Log Gezgini | Tüm loglarda filtreli arama, log ayrıntısı (tüm alanlar) |
+| Sistem Durumu | Servis, log alma sayaçları, cihazlar, FortiGate syslog komutları |
+
+## Proje yapısı
+
+```
+src/
+  XenonAnalyzer.Core/      Parser, syslog alıcı (UDP/TCP), log işleme hattı, olay sınıflandırıcı
+  XenonAnalyzer.Data/      SQLite şeması, toplu yazıcı, sorgular, saklama süresi, kullanıcılar
+  XenonAnalyzer.Service/   ASP.NET Core host: Windows servisi, REST API, HTTPS, giriş sistemi
+  XenonAnalyzer.Web/       React + TypeScript + ECharts panel (derlenince Service/wwwroot'a gider)
+  XenonAnalyzer.Desktop/   WinForms + WebView2 masaüstü/tepsi uygulaması (yalnızca Windows)
+tests/XenonAnalyzer.Core.Tests/   xUnit testleri (parser, çerçeveleme, uçtan uca hat, veritabanı)
+tools/FortiLogSimulator/   Gerçekçi FortiGate syslog trafiği üreten test aracı
+installer/XenonAnalyzer.iss  Inno Setup kurulum betiği
+.github/workflows/build.yml  Test + yayımlama + Setup.exe derleme
+```
+
+## Geliştirme
+
+Gereksinimler: .NET 8 SDK, Node.js 20+.
+
+```bash
+# Web paneli derle (çıktı: src/XenonAnalyzer.Service/wwwroot)
+cd src/XenonAnalyzer.Web && npm ci && npm run build && cd ../..
+
+# Testler
+dotnet test tests/XenonAnalyzer.Core.Tests
+
+# Servisi geliştirme modunda çalıştır (yönetici gerekmesin diye yüksek portlar)
+set XENON_Xenon__Syslog__UdpPort=5514
+set XENON_Xenon__Syslog__TcpPorts__0=5601
+dotnet run --project src/XenonAnalyzer.Service -- --create-admin admin "Guclu-Sifre-2026!"
+dotnet run --project src/XenonAnalyzer.Service
+
+# Başka bir terminalde: sahte log gönder
+dotnet run --project tools/FortiLogSimulator -- --port 5514 --rate 200 --duration 60
+```
+
+Panel: `https://localhost:8443` (kendinden imzalı sertifika, tarayıcı uyarısını geçin).
+
+Web paneli canlı geliştirmek için servis çalışırken `cd src/XenonAnalyzer.Web && npm run dev` (API istekleri servise yönlendirilir).
+
+> `XenonAnalyzer.Desktop` projesi Windows Desktop SDK gerektirdiği için solution'a eklenmedi. Windows'ta `dotnet build src/XenonAnalyzer.Desktop` ile ayrıca derlenir (CI bunu yapar).
+
+### Ayarlar
+
+Servis ayarları şu sırayla okunur (sonraki öncekini ezer):
+
+1. `appsettings.json` (kurulum klasörü)
+2. `%ProgramData%\XenonAnalyzer\config.json` (kurulum programı yazar)
+3. `XENON_` önekli ortam değişkenleri (ör. `XENON_Xenon__Web__HttpsPort=9443`)
+
+Önemli ayarlar: `Xenon:Syslog:AllowedSources` (izinli FortiGate IP'leri; boşsa her kaynak kabul edilir), `Xenon:Retention:*Days` (saklama süreleri), `Xenon:Web:HttpsPort`, `Xenon:Web:CertificatePath` (kendi PFX sertifikanız).
+
+### Komut satırı
+
+```
+XenonAnalyzer.Service.exe --create-admin <kullanıcı> <şifre>
+XenonAnalyzer.Service.exe --create-admin <kullanıcı> --password-env <ORTAM_DEĞİŞKENİ>
+XenonAnalyzer.Service.exe --reset-password <kullanıcı> <yeni şifre>
+XenonAnalyzer.Service.exe --version
+```
+
+## Sürüm yayımlama
+
+`v0.1.0` gibi bir etiket gönderildiğinde GitHub Actions testleri çalıştırır, her şeyi self-contained olarak yayımlar, `XenonAnalyzer-Setup-0.1.0.exe` dosyasını üretir ve bir GitHub Release oluşturur.
+
+```bash
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+## Kapasite planlama
+
+Simülatörle ölçülen değerler (gerçek trafikte değişir):
+
+- Ayrıştırma: tek çekirdekte ≈90.000+ log/sn. Sürekli 2.000 log/sn yükte kayıp yok, servis belleği ≈250 MB.
+- Disk: log başına ≈0,7–0,9 KB (indeksler dahil). Örnek: ortalama 100 log/sn → günde ≈8,6 milyon log → ≈6–8 GB/gün.
+  Trafik loglarının saklama süresi (`TrafficDays`) disk kullanımını en çok etkileyen ayardır.
+
+## Güvenlik notları
+
+- Panel yalnızca HTTPS ile çalışır; çerezler `HttpOnly`, `Secure`, `SameSite=Strict`.
+- Durum değiştiren API isteklerinde `X-Xenon-Request` başlığı zorunludur (CSRF koruması).
+- Şifreler PBKDF2-SHA256 (210.000 tur) ile saklanır; 5 hatalı denemede hesap 15 dk kilitlenir; giriş ucu IP başına dakikada 10 istekle sınırlıdır.
+- Tüm SQL sorguları parametrelidir; gruplama alanları beyaz listeden seçilir.
+- Veri klasörü (`%ProgramData%\XenonAnalyzer`) yalnızca yöneticilere ve SYSTEM'e açıktır. Oturum anahtarları DPAPI ile korunur.
+- İlk yönetici hesabı yalnızca sunucunun kendisinden (localhost) oluşturulabilir.
+
+## Yol haritası
+
+- [x] 1. İskelet, CI, kurulum betiği
+- [x] 2. Syslog alıcı (UDP/TCP/octet-counting), parser, SQLite yazıcı, saklama görevi
+- [x] 3. Log simülatörü (≈90.000+ log/sn ayrıştırma ölçüldü; hedef 5.000)
+- [x] 4. Web panel: giriş, Genel Bakış, Log Gezgini, Sistem Durumu
+- [~] 5. Analiz sayfaları (Saldırılar, Girişler, Taramalar, VPN, Web hazır; dünya haritası, virüs ve uygulama sayfaları eksik)
+- [ ] 6. Alarm motoru ve bildirimler (e-posta, Telegram, Windows, webhook)
+- [ ] 7. FortiGate REST API ile otomatik engelleme
+- [ ] 8. PDF raporlar ve zamanlama
+- [ ] 9. Ayarlar sayfası (panelden), kullanıcı yönetimi, TOTP 2FA, PostgreSQL, İngilizce arayüz
