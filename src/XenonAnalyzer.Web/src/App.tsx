@@ -6,24 +6,40 @@ import { Events, type EventsConfig } from './pages/Events';
 import { Status } from './pages/Status';
 import { Alerts } from './pages/Alerts';
 import { Devices } from './pages/Devices';
+import { Traffic } from './pages/Traffic';
+import { FgOverview } from './pages/monitoring/Overview';
+import { CpuRam } from './pages/monitoring/CpuRam';
+import { WanLan } from './pages/monitoring/WanLan';
+import { MonVpn } from './pages/monitoring/Vpn';
+import { Sessions } from './pages/monitoring/Sessions';
+import { DeviceReport } from './pages/monitoring/Report';
 import { Loading } from './components/all';
 import { useApi } from './hooks';
 
-export type Page = 'dashboard' | 'alerts' | 'attacks' | 'logins' | 'scans' | 'vpn' | 'web' | 'explorer' | 'ip' | 'devices' | 'status';
+export type Page = 'dashboard' | 'alerts' | 'attacks' | 'logins' | 'scans' | 'vpn' | 'web' | 'explorer' | 'ip' | 'devices' | 'status'
+  | 'fg' | 'cpuram' | 'wanlan' | 'monvpn' | 'sessions' | 'security' | 'traffic' | 'report';
 export type NavParams = Record<string, string | undefined>;
 export type Nav = (page: Page, params?: Record<string, string | number | undefined>) => void;
 
-const MENU: { page: Page; label: string; icon: string }[] = [
-  { page: 'dashboard', label: 'Genel Bakış', icon: '◉' },
-  { page: 'alerts', label: 'Alarmlar', icon: '🔔' },
+const MENU: { page: Page; label: string; icon: string; section?: string }[] = [
+  { page: 'fg', label: 'Genel Bakış', icon: '◉', section: 'FortiGate Monitoring' },
+  { page: 'devices', label: 'Firewall Cihazları', icon: '🛡' },
+  { page: 'cpuram', label: 'CPU / RAM', icon: '📈' },
+  { page: 'wanlan', label: 'WAN / LAN', icon: '🌐' },
+  { page: 'monvpn', label: 'VPN', icon: '🔒' },
+  { page: 'sessions', label: 'Firewall Sessions', icon: '⇄' },
+  { page: 'security', label: 'Security Events', icon: '⚠' },
+  { page: 'traffic', label: 'Traffic Analyzer', icon: '📊' },
+  { page: 'explorer', label: 'Syslog', icon: '☰' },
+  { page: 'alerts', label: 'FortiGate Alerts', icon: '🔔' },
+  { page: 'report', label: 'Device Reports', icon: '🖨' },
+  { page: 'dashboard', label: 'Güvenlik Özeti', icon: '◎', section: 'Log Analizi' },
   { page: 'attacks', label: 'Saldırılar (IPS)', icon: '⚔' },
   { page: 'logins', label: 'Giriş Denemeleri', icon: '🔑' },
   { page: 'scans', label: 'Taramalar', icon: '📡' },
-  { page: 'vpn', label: 'VPN', icon: '🔒' },
-  { page: 'web', label: 'Web Kullanımı', icon: '🌐' },
-  { page: 'explorer', label: 'Log Gezgini', icon: '☰' },
-  { page: 'devices', label: 'Cihazlar', icon: '🛡' },
-  { page: 'status', label: 'Sistem Durumu', icon: '⚙' },
+  { page: 'vpn', label: 'VPN Olayları', icon: '🔐' },
+  { page: 'web', label: 'Web Kullanımı', icon: '🌍' },
+  { page: 'status', label: 'Sistem Durumu', icon: '⚙', section: 'Xenon' },
 ];
 
 const CONFIGS: Partial<Record<Page, EventsConfig>> = {
@@ -78,13 +94,24 @@ const CONFIGS: Partial<Record<Page, EventsConfig>> = {
     ],
     tops: [{ field: 'hostname', label: 'Site' }, { field: 'catdesc', label: 'Kategori' }, { field: 'user', label: 'Kullanıcı' }],
   },
-  explorer: { title: 'Log Gezgini', description: 'Tüm loglarda arama ve filtreleme.' },
+  explorer: { title: 'Syslog', description: 'FortiGate syslog kayıtlarında arama, filtreleme ve tarih aralığı.' },
+  security: {
+    title: 'Security Events',
+    description: 'IPS, antivirüs, web filtre, engellenen bağlantılar, yetkisiz erişim ve başarısız oturum açma olayları — önem derecesine göre.',
+    kind: 'IpsAttack,VirusDetected,WebBlocked,LocalDenied,AdminLoginFailed,VpnLoginFailed,AdminLoginSucceeded,ConfigChanged',
+    columns: [
+      { key: 'ts', label: 'Zaman' }, { key: 'importance', label: 'Önem' }, { key: 'eventKind', label: 'Olay' },
+      { key: 'srcIp', label: 'Kaynak', className: 'mono' }, { key: 'srcCountry', label: 'Ülke' }, { key: 'user', label: 'Kullanıcı' },
+      { key: 'summary', label: 'Ayrıntı' },
+    ],
+    tops: [{ field: 'srcip', label: 'Şüpheli IP' }, { field: 'srccountry', label: 'Ülke' }, { field: 'attack', label: 'Saldırı' }],
+  },
 };
 
 function parseHash(): { page: Page; params: NavParams } {
   const h = window.location.hash.replace(/^#\/?/, '');
   const [p, q] = h.split('?');
-  const page = (MENU.some((m) => m.page === p) || p === 'ip' ? p : 'dashboard') as Page;
+  const page = (MENU.some((m) => m.page === p) || p === 'ip' ? p : 'fg') as Page;
   const params: NavParams = {};
   new URLSearchParams(q ?? '').forEach((v, k) => (params[k] = v));
   return { page, params };
@@ -141,6 +168,13 @@ export function App() {
   if (!me) return <Login setupMode={needsSetup} onLogin={(m) => { setNeedsSetup(false); setMe(m); }} />;
 
   const content = route.page === 'dashboard' ? <Dashboard nav={nav} />
+    : route.page === 'fg' ? <FgOverview />
+    : route.page === 'cpuram' ? <CpuRam />
+    : route.page === 'wanlan' ? <WanLan />
+    : route.page === 'monvpn' ? <MonVpn />
+    : route.page === 'sessions' ? <Sessions />
+    : route.page === 'traffic' ? <Traffic />
+    : route.page === 'report' ? <DeviceReport />
     : route.page === 'status' ? <Status />
     : route.page === 'alerts' ? <Alerts me={me} />
     : route.page === 'devices' ? <Devices />
@@ -153,10 +187,13 @@ export function App() {
         <div className="brand"><span className="logo">X</span> Xenon Analyzer</div>
         <nav>
           {MENU.map((m) => (
-            <a key={m.page} className={route.page === m.page ? 'on' : ''} onClick={() => nav(m.page)}>
+            <div key={m.page} className="nav-item">
+            {m.section && <div className="nav-section">{m.section}</div>}
+            <a className={route.page === m.page ? 'on' : ''} onClick={() => nav(m.page)}>
               <span className="ico">{m.icon}</span>{m.label}
               {m.page === 'alerts' && openAlerts > 0 && <span className="badge">{openAlerts > 99 ? '99+' : openAlerts}</span>}
             </a>
+            </div>
           ))}
         </nav>
         <div className="side-foot">

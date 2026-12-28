@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import type { LogRow, TopItem } from '../api';
-import { dt, num, KIND_LABELS, CATEGORY_LABELS } from '../format';
+import { dt, num, KIND_LABELS, CATEGORY_LABELS, IMPORTANCE_LABELS } from '../format';
 
 export function Card({ title, children, actions, className }: { title?: ReactNode; children: ReactNode; actions?: ReactNode; className?: string }) {
   return (
@@ -65,7 +65,7 @@ export function ErrorBox({ error }: { error: unknown }) {
   return <div className="error">{error instanceof Error ? error.message : String(error)}</div>;
 }
 
-export type Column = { key: keyof LogRow | 'summary'; label: string; className?: string };
+export type Column = { key: keyof LogRow | 'summary' | 'importance'; label: string; className?: string };
 
 export const DEFAULT_COLUMNS: Column[] = [
   { key: 'ts', label: 'Zaman' },
@@ -95,6 +95,8 @@ function cell(r: LogRow, c: Column): ReactNode {
       return r.severity ? <span className={`sev sev-${r.severity}`}>{r.severity.toLocaleUpperCase('en-US')}</span> : '—';
     case 'summary':
       return summary(r);
+    case 'importance':
+      return r.importance ? <span className={`imp imp-${r.importance}`}>{IMPORTANCE_LABELS[r.importance] ?? r.importance}</span> : '—';
     default: {
       const v = r[c.key as keyof LogRow];
       return v == null || v === '' ? '—' : String(v);

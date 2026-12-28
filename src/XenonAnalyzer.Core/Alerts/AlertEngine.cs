@@ -19,6 +19,12 @@ public enum AlertRuleType
 
     /// <summary>Bir cihazdan belirli süredir log gelmemesi.</summary>
     DeviceSilent,
+
+    /// <summary>FortiGate API metriği (CPU, RAM, oturum) eşiği belirli süre aşarsa (izleme toplayıcısı tetikler).</summary>
+    Metric,
+
+    /// <summary>FortiGate durum değişikliği: bağlantı kesildi, WAN koptu, VPN düştü, HA değişti (izleme toplayıcısı tetikler).</summary>
+    State,
 }
 
 /// <summary>Alarm kuralı. Kurallar JSON olarak saklanır ve panelden düzenlenir.</summary>
@@ -51,6 +57,12 @@ public sealed class AlertRule
 
     /// <summary>DeviceSilent kuralları için: bu kadar dakika log gelmezse alarm.</summary>
     public int SilentMinutes { get; set; } = 15;
+
+    /// <summary>Metric kuralları için eşik değeri (yüzde veya adet). Süre: <see cref="WindowMinutes"/>.</summary>
+    public double MetricThreshold { get; set; }
+
+    /// <summary>Metric/State kuralının izlediği ölçüm: cpu, mem, sessions, unreachable, wan, vpn, ha.</summary>
+    public string? Metric { get; set; }
 }
 
 /// <summary>Tetiklenmiş alarm.</summary>
@@ -189,6 +201,38 @@ public sealed class AlertEngine : ILogObserver
         }
     }
 
+    /// <summary>
+    /// Dışarıdan (izleme toplayıcısından) gelen bir durumu ilgili kurala göre alarma çevirir.
+    /// Kural kapalıysa veya aynı anahtar için tekrar bildirim süresi dolmadıysa hiçbir şey yapmaz.
+    /// </summary>
+    /// <returns>Alarm üretildiyse true.</returns>
+    public bool RaiseExternal(string ruleId, string key, string message, int count = 0, string? device = null)
+    {
+        Alert? alert = null;
+        var now = _clock();
+        lock (_gate)
+        {
+            var rule = _rules.FirstOrDefault(r => r.Id == ruleId);
+            if (rule is null || !rule.Enabled) return false;
+            var wk = (rule.Id, key);
+            if (_lastFired.TryGetValue(wk, out var last) && now - last < TimeSpan.FromMinutes(Math.Max(0, rule.CooldownMinutes))) return false;
+            _lastFired[wk] = now;
+            alert = new Alert
+            {
+                Ts = now, RuleId = rule.Id, RuleName = rule.Name, Level = rule.Level, Key = key, Count = count,
+                FirstSeen = now, LastSeen = now, Message = device is null || message.Contains(device, StringComparison.Ordinal) ? message : $"{message} Cihaz: {device}.",
+            };
+        }
+        AlertRaised?.Invoke(alert);
+        return true;
+    }
+
+    /// <summary>Kuralı döndürür (kapalıysa null).</summary>
+    public AlertRule? EnabledRule(string ruleId)
+    {
+        lock (_gate) return _rules.FirstOrDefault(r => r.Id == ruleId && r.Enabled);
+    }
+
     /// <summary>Uzun süredir olay gelmeyen pencereleri bellekten atar.</summary>
     public void Cleanup()
     {
@@ -293,9 +337,53 @@ public sealed class AlertEngine : ILogObserver
         },
         new()
         {
-            Id = "device-silent", BuiltIn = true, Name = "Cihazdan log gelmiyor", Level = AlertLevel.Critical,
-            Description = "Bir FortiGate'ten belirtilen süre boyunca hiç log gelmemesi.",
+            Id = "device-silent", BuiltIn = true, Name = "Syslog toplayıcıya log gelmiyor", Level = AlertLevel.Critical,
+            Description = "Bir FortiGate'ten belirtilen süre boyunca hiç syslog gelmemesi (toplayıcı bağlantısı kesildi).",
             Type = AlertRuleType.DeviceSilent, SilentMinutes = 15, CooldownMinutes = 120,
+        },
+
+        // ---- FortiGate izleme (salt okunur REST API) ----
+        new()
+        {
+            Id = "fg-unreachable", BuiltIn = true, Name = "FortiGate bağlantısı kesildi", Level = AlertLevel.Critical,
+            Description = "API ile art arda 3 yoklamada FortiGate'e ulaşılamadı.",
+            Type = AlertRuleType.State, Metric = "unreachable", CooldownMinutes = 60,
+        },
+        new()
+        {
+            Id = "fg-cpu", BuiltIn = true, Name = "FortiGate CPU kritik", Level = AlertLevel.Critical,
+            Description = "CPU kullanımı eşik değerinin üzerinde kaldı (süre: pencere).",
+            Type = AlertRuleType.Metric, Metric = "cpu", MetricThreshold = 90, WindowMinutes = 5, CooldownMinutes = 60,
+        },
+        new()
+        {
+            Id = "fg-mem", BuiltIn = true, Name = "FortiGate RAM kritik", Level = AlertLevel.Critical,
+            Description = "Bellek kullanımı eşik değerinin üzerinde kaldı (süre: pencere).",
+            Type = AlertRuleType.Metric, Metric = "mem", MetricThreshold = 90, WindowMinutes = 5, CooldownMinutes = 60,
+        },
+        new()
+        {
+            Id = "fg-sessions", BuiltIn = true, Name = "Oturum sayısı kritik", Level = AlertLevel.Warning, Enabled = false,
+            Description = "Aktif oturum sayısı eşiği aştı. FortiGate API oturum kapasitesini vermez: eşiği cihaz modelinizin kapasitesine göre girin.",
+            Type = AlertRuleType.Metric, Metric = "sessions", MetricThreshold = 500_000, WindowMinutes = 5, CooldownMinutes = 60,
+        },
+        new()
+        {
+            Id = "fg-wan-down", BuiltIn = true, Name = "WAN hattı koptu", Level = AlertLevel.Critical,
+            Description = "WAN rolündeki bir arayüzün bağlantısı (link) düştü veya SD-WAN sağlık kontrolü 'down' oldu.",
+            Type = AlertRuleType.State, Metric = "wan", CooldownMinutes = 30,
+        },
+        new()
+        {
+            Id = "fg-vpn-down", BuiltIn = true, Name = "VPN tüneli düştü", Level = AlertLevel.Warning,
+            Description = "Daha önce açık olan site-to-site IPsec tüneli kapandı (dial-up tüneller hariç).",
+            Type = AlertRuleType.State, Metric = "vpn", CooldownMinutes = 30,
+        },
+        new()
+        {
+            Id = "fg-ha-change", BuiltIn = true, Name = "HA durumu değişti", Level = AlertLevel.Critical,
+            Description = "HA modu, üye sayısı veya birincil/ikincil rolleri değişti.",
+            Type = AlertRuleType.State, Metric = "ha", CooldownMinutes = 10,
         },
     ];
 

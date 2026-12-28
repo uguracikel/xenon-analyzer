@@ -76,6 +76,10 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<AlertHostedService
 
 builder.Services.AddSingleton<IngestHostedService>();
 builder.Services.AddSingleton<DeviceStore>();
+builder.Services.AddSingleton<MetricStore>();
+builder.Services.AddSingleton<TrafficQuery>();
+builder.Services.AddSingleton<MonitoringService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<MonitoringService>());
 builder.Services.AddSingleton<DeviceService>();
 builder.Services.AddHostedService<DeviceStartupService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<IngestHostedService>());

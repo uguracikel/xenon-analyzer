@@ -13,18 +13,27 @@ FortiGate güvenlik duvarlarından **syslog** ile log toplayan, saklayan ve Fort
 
 ## Ekranlar
 
+**FortiGate Monitoring** (salt okunur REST API + syslog)
+
 | Sayfa | İçerik |
 |---|---|
-| Genel Bakış | Saldırı/giriş/virüs sayaçları, zaman çizelgesi, en çok saldıran IP'ler, ülkeler, IPS imzaları, taranan portlar |
-| Saldırılar (IPS) | IPS olayları, şiddet, kaynak IP/ülke, en sık imzalar |
-| Alarmlar | Tetiklenen alarmlar (onaylama), kurallar (eşik/pencere/gruplama), Telegram / e-posta / webhook ayarları |
-| Giriş Denemeleri | Yönetim paneli ve VPN'e başarısız girişler (kaba kuvvet tespiti) |
-| Taramalar | FortiGate'in kendisine yapılan ve engellenen bağlantılar (`traffic/local` + `deny`) |
-| VPN | IPsec ve SSL-VPN olayları, tünel açılış/kapanışları |
-| Web Kullanımı | Ziyaret edilen ve engellenen siteler, kategoriler |
-| Log Gezgini | Tüm loglarda filtreli arama, log ayrıntısı (tüm alanlar) |
-| Cihazlar | FortiGate ekleme, REST API ile bağlantı testi, tek tıkla syslog yapılandırması, otomatik izin listesi |
-| Sistem Durumu | Servis, log alma sayaçları, cihazlar, FortiGate syslog komutları |
+| Genel Bakış | Tüm cihazların sağlığı: CPU/RAM/disk, oturum, sıcaklık, uptime, HA, WAN/VPN durumu, cihaz karşılaştırması |
+| Firewall Cihazları | Cihaz ekleme, HTTPS sertifikası inceleme ve onay (parmak izi / CA yükleme / sistem güveni), bağlantı testleri, salt okunur profil ve syslog CLI komutları |
+| CPU / RAM | CPU, RAM, disk, oturum ve sıcaklık geçmişi; günlük/haftalık/aylık önceki dönemle karşılaştırma |
+| WAN / LAN | WAN kartları (bağlantı, hız, kullanım, SD-WAN gecikme/kayıp/jitter), tüm arayüzler, arayüz grafikleri |
+| VPN | Site-to-site ve dial-up IPsec tünelleri, SSL-VPN kullanıcıları, geçmiş |
+| Firewall Sessions | Aktif oturum, yeni oturum/sn, protokol ve arayüz dağılımı |
+| Security Events | IPS, virüs, web filtre, engellenen bağlantı ve giriş olayları; INFO/LOW/MEDIUM/HIGH/CRITICAL önem derecesi |
+| Traffic Analyzer | Saatlik/günlük kullanım, en çok trafik yapan IP/kullanıcı, hedef, port, protokol, uygulama, arayüz |
+| Syslog | Tüm loglarda filtreli arama |
+| FortiGate Alerts | Alarmlar ve kurallar (ulaşılamıyor, CPU/RAM eşiği, WAN koptu, VPN düştü, HA değişti, kaba kuvvet, kritik IPS…) |
+| Device Reports | Yazdırılabilir / PDF olarak kaydedilebilir günlük sağlık raporu |
+
+**Log Analizi**: Güvenlik Özeti, Saldırılar (IPS), Giriş Denemeleri, Taramalar, VPN Olayları, Web Kullanımı. **Xenon**: Sistem Durumu.
+
+### Salt okunur ilke
+
+Xenon FortiGate'e **hiçbir koşulda yazmaz**: istemci yalnızca `GET` gönderir (diğer metotlar kod seviyesinde reddedilir), token yalnızca `Authorization: Bearer` başlığıyla gider, yönlendirmeler izlenmez. Kendinden imzalı sertifikalar otomatik güvenilmez; kullanıcı panelde parmak izini onaylar veya CA yükler. Bağlantı testi API kullanıcısının profilini okur; `super_admin`/`prof_admin` veya herhangi bir `read-write` yetkisi varsa hata verir, Trusted Hosts tanımlı değilse uyarır. Syslog ayarı v0.4.0'dan itibaren panelden yapılmaz, gösterilen CLI komutlarıyla yöneticinin kendisi yapar.
 
 ## Proje yapısı
 
@@ -121,6 +130,8 @@ Simülatörle ölçülen değerler (gerçek trafikte değişir):
 - [x] 4. Web panel: giriş, Genel Bakış, Log Gezgini, Sistem Durumu
 - [~] 5. Analiz sayfaları (Saldırılar, Girişler, Taramalar, VPN, Web hazır; dünya haritası, virüs ve uygulama sayfaları eksik)
 - [x] 6. Alarm motoru ve bildirimler: 7 hazır kural (kaba kuvvet, kritik IPS, virüs, yapılandırma değişikliği, cihaz sessiz…), Telegram, e-posta, webhook (Windows masaüstü bildirimi sonraki sürümde)
-- [ ] 7. FortiGate REST API ile otomatik engelleme
-- [ ] 8. PDF raporlar ve zamanlama
+- [x] 7. FortiGate izleme (salt okunur REST API): CPU/RAM/disk, WAN/LAN, SD-WAN, VPN, oturum, HA, trafik analizi, izleme alarmları
+- [-] Otomatik engelleme: salt okunur ilkeyle çeliştiği için yapılmayacak
+- [~] 8. Raporlar: yazdırılabilir cihaz raporu hazır; zamanlanmış PDF/Excel, Türkçe/İngilizce sonraki sürümde
+- [ ] SNMPv3 ve NetFlow/IPFIX toplayıcı, syslog TLS
 - [ ] 9. Ayarlar sayfası (panelden), kullanıcı yönetimi, TOTP 2FA, PostgreSQL, İngilizce arayüz

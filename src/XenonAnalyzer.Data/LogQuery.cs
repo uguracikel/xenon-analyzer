@@ -32,6 +32,7 @@ public sealed class LogRow
     public string? Device { get; init; }
     public LogCategory Category { get; init; }
     public SecurityEventKind EventKind { get; init; }
+    public EventImportance Importance => SecurityEventClassifier.Importance(EventKind, Severity, Level);
     public string? DevName { get; init; }
     public string? Type { get; init; }
     public string? Subtype { get; init; }

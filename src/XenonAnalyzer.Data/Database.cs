@@ -9,7 +9,7 @@ namespace XenonAnalyzer.Data;
 /// </summary>
 public sealed class Database
 {
-    public const int SchemaVersion = 3;
+    public const int SchemaVersion = 4;
 
     private readonly DbProviderFactory _factory;
     private readonly string _connectionString;
@@ -76,6 +76,17 @@ public sealed class Database
                 await ExecAsync(conn, sql, ct, tx).ConfigureAwait(false);
             }
             await ExecAsync(conn, "INSERT INTO schema_info (version) VALUES (3);", ct, tx).ConfigureAwait(false);
+            await tx.CommitAsync(ct).ConfigureAwait(false);
+        }
+
+        if (current < 4)
+        {
+            await using var tx = await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+            foreach (var sql in Schema.V4)
+            {
+                await ExecAsync(conn, sql, ct, tx).ConfigureAwait(false);
+            }
+            await ExecAsync(conn, "INSERT INTO schema_info (version) VALUES (4);", ct, tx).ConfigureAwait(false);
             await tx.CommitAsync(ct).ConfigureAwait(false);
         }
     }
@@ -241,6 +252,42 @@ internal static class Schema
             last_check INTEGER,
             last_status TEXT,
             created INTEGER NOT NULL
+        );
+        """,
+    ];
+
+    public static readonly string[] V4 =
+    [
+        // Salt okunur API bağlantısı için ek alanlar
+        "ALTER TABLE devices ADD COLUMN api_user TEXT;",
+        "ALTER TABLE devices ADD COLUMN vdom TEXT;",
+        "ALTER TABLE devices ADD COLUMN cert_mode INTEGER NOT NULL DEFAULT 0;",
+        "ALTER TABLE devices ADD COLUMN cert_sha256 TEXT;",
+        "ALTER TABLE devices ADD COLUMN ca_pem TEXT;",
+        "ALTER TABLE devices ADD COLUMN allow_name_mismatch INTEGER NOT NULL DEFAULT 0;",
+        "ALTER TABLE devices ADD COLUMN last_ok INTEGER;",
+        "ALTER TABLE devices ADD COLUMN monitor_enabled INTEGER NOT NULL DEFAULT 1;",
+        "ALTER TABLE devices ADD COLUMN poll_seconds INTEGER NOT NULL DEFAULT 60;",
+        "ALTER TABLE devices ADD COLUMN checks TEXT;",
+        // Eski sürümün otomatik (TOFU, SHA-1) sabitlemesi geçersiz: kullanıcının onayı gerekir
+        "UPDATE devices SET cert_thumbprint = NULL;",
+        """
+        CREATE TABLE metrics (
+            device_id INTEGER NOT NULL,
+            ts INTEGER NOT NULL,           -- Unix ms
+            key TEXT NOT NULL,             -- cpu, mem, disk, sessions, setuprate, if.<ad>.rx_bps, vpn.<ad>.up ...
+            value REAL NOT NULL
+        );
+        """,
+        "CREATE INDEX ix_metrics_dev_key_ts ON metrics (device_id, key, ts);",
+        "CREATE INDEX ix_metrics_ts ON metrics (ts);",
+        """
+        CREATE TABLE snapshots (
+            device_id INTEGER NOT NULL,
+            kind TEXT NOT NULL,            -- system, interfaces, ipsec, sslvpn, ha
+            ts INTEGER NOT NULL,
+            json TEXT NOT NULL,
+            PRIMARY KEY (device_id, kind)
         );
         """,
     ];

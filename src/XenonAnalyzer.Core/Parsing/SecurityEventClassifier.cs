@@ -19,6 +19,16 @@ public enum SecurityEventKind
     LocalDenied,
 }
 
+/// <summary>Olay önem derecesi (şartname: INFO, LOW, MEDIUM, HIGH, CRITICAL).</summary>
+public enum EventImportance
+{
+    Info = 0,
+    Low = 1,
+    Medium = 2,
+    High = 3,
+    Critical = 4,
+}
+
 /// <summary>
 /// Ayrıştırılmış bir logun hangi güvenlik olayı olduğunu belirler.
 /// FortiOS sürümleri arasında logdesc metinleri az da olsa değişebildiği için
@@ -61,6 +71,43 @@ public static class SecurityEventClassifier
                 return SecurityEventKind.None;
         }
     }
+
+    /// <summary>
+    /// Önem derecesi. IPS için FortiGate'in verdiği şiddet kullanılır; diğer olaylar için olay türüne
+    /// ve FortiGate log seviyesine (emergency…debug) göre belirlenir.
+    /// </summary>
+    public static EventImportance Importance(SecurityEventKind kind, string? severity, string? level) => kind switch
+    {
+        SecurityEventKind.IpsAttack => FromSeverity(severity) ?? EventImportance.High,
+        SecurityEventKind.VirusDetected => EventImportance.High,
+        SecurityEventKind.AdminLoginFailed => EventImportance.Medium,
+        SecurityEventKind.VpnLoginFailed => EventImportance.Medium,
+        SecurityEventKind.ConfigChanged => EventImportance.Medium,
+        SecurityEventKind.WebBlocked => EventImportance.Low,
+        SecurityEventKind.LocalDenied => EventImportance.Low,
+        SecurityEventKind.AdminLoginSucceeded => EventImportance.Low,
+        SecurityEventKind.VpnTunnelDown => EventImportance.Low,
+        _ => FromLevel(level),
+    };
+
+    private static EventImportance? FromSeverity(string? s) => s?.ToLowerInvariant() switch
+    {
+        "critical" => EventImportance.Critical,
+        "high" => EventImportance.High,
+        "medium" => EventImportance.Medium,
+        "low" => EventImportance.Low,
+        "info" or "information" => EventImportance.Info,
+        _ => null,
+    };
+
+    private static EventImportance FromLevel(string? level) => level?.ToLowerInvariant() switch
+    {
+        "emergency" or "alert" or "critical" => EventImportance.Critical,
+        "error" => EventImportance.High,
+        "warning" => EventImportance.Medium,
+        "notice" => EventImportance.Low,
+        _ => EventImportance.Info,
+    };
 
     private static SecurityEventKind ClassifySystem(LogEntry e)
     {

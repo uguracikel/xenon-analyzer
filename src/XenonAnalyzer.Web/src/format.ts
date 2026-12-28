@@ -64,3 +64,16 @@ export const CATEGORY_LABELS: Record<string, string> = {
   EventOther: 'Olay (diğer)',
   Unknown: 'Bilinmeyen',
 };
+
+export function bps(n: number | undefined | null): string {
+  if (n == null) return '—';
+  const u = ['bps', 'Kbps', 'Mbps', 'Gbps'];
+  let i = 0;
+  let v = n;
+  while (v >= 1000 && i < u.length - 1) { v /= 1000; i++; }
+  return `${v.toFixed(v < 10 && i > 0 ? 1 : 0)} ${u[i]}`;
+}
+
+export const pct = (n: number | undefined | null) => (n == null ? '—' : `%${Math.round(n)}`);
+
+export const IMPORTANCE_LABELS: Record<string, string> = { Info: 'INFO', Low: 'LOW', Medium: 'MEDIUM', High: 'HIGH', Critical: 'CRITICAL' };

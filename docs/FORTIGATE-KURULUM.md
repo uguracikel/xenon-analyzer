@@ -60,3 +60,37 @@ ve artan log sayısı görünmelidir. Görünmüyorsa:
 - `config.json` içindeki `AllowedSources` listesinde FortiGate'in IP'sinin olduğunu kontrol edin
   (**İzinsiz kaynak** sayacı artıyorsa sorun budur).
 - FortiGate'te: `diagnose log test` komutu test logları üretir.
+
+## Salt okunur REST API kullanıcısı (izleme için)
+
+Xenon izleme için yalnızca okuma yetkisi ister. `super_admin` kullanmayın.
+
+```
+config system accprofile
+    edit "xenon-readonly"
+        set sysgrp read
+        set netgrp read
+        set loggrp read
+        set vpngrp read
+        set ftviewgrp read
+        set fwgrp none
+        set authgrp none
+        set utmgrp none
+        set wanoptgrp none
+        set wifi none
+    next
+end
+config system api-user
+    edit "xenon-api"
+        set accprofile "xenon-readonly"
+        config trusthost
+            edit 1
+                set ipv4-trusthost <XENON_SUNUCU_IP> 255.255.255.255
+            next
+        end
+    next
+end
+execute api-user generate-key xenon-api
+```
+
+Çıkan anahtarı **Firewall Cihazları** sayfasına girin, **Sertifika** düğmesiyle FortiGate'in HTTPS sertifika parmak izini tarayıcıdaki değerle karşılaştırıp onaylayın, sonra **Bağlantı testlerini çalıştır**'a basın. Panel her cihaz için bu komutları IP'si doldurulmuş olarak da gösterir.

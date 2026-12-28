@@ -82,6 +82,7 @@ export interface LogRow {
   device?: string;
   category: string;
   eventKind: string;
+  importance?: string;
   devName?: string;
   type?: string;
   subtype?: string;

@@ -181,3 +181,47 @@ label.check { display: inline-flex; align-items: center; gap: 6px; cursor: point
 .device-actions > label:not(.check) { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
 .ok-box { background: rgba(16, 185, 129, 0.12); color: var(--ok); padding: 10px 12px; border-radius: 8px; }
 ol.steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; }
+
+/* ---------------------------------------------------------------- menü bölümleri */
+.side nav { overflow-y: auto; min-height: 0; gap: 0; }
+.nav-item a { padding: 6px 12px; font-size: 13.5px; }
+.nav-section { padding: 10px 12px 4px; }
+.nav-section { font-size: 11px; font-weight: 700; letter-spacing: 0.6px; text-transform: uppercase; color: var(--muted); padding: 14px 12px 6px; }
+.nav-item a { display: flex; align-items: center; gap: 10px; padding: 7px 12px; border-radius: 8px; color: var(--text); }
+.nav-item a:hover { background: var(--panel2); text-decoration: none; }
+.nav-item a.on { background: var(--bar); color: var(--accent); font-weight: 600; }
+
+/* ---------------------------------------------------------------- izleme */
+.fg-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; }
+.gauges { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 12px; }
+.gauge-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 4px; }
+.gauge-bar { height: 8px; background: var(--panel2); border-radius: 999px; overflow: hidden; border: 1px solid var(--border); }
+.gauge-fill { height: 100%; background: var(--muted); }
+.gauge-fill.ok { background: var(--ok); } .gauge-fill.warn { background: var(--warn); } .gauge-fill.crit { background: var(--danger); }
+.kv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px 14px; }
+.kv-grid > div { display: flex; flex-direction: column; gap: 2px; }
+.wan-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; }
+.wan-card { border: 1px solid var(--border); border-left: 4px solid var(--muted); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 8px; background: var(--panel2); }
+.wan-card.up { border-left-color: var(--ok); } .wan-card.down { border-left-color: var(--danger); }
+tr.sel td { background: var(--bar) !important; }
+.subpanel { border-top: 1px dashed var(--border); padding-top: 12px; }
+.subpanel h4 { margin: 0 0 8px; font-size: 14px; }
+.subpanel textarea { width: 100%; background: var(--panel2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 8px; font-family: 'Cascadia Mono', Consolas, monospace; font-size: 12px; }
+table.checks td { vertical-align: top; }
+.chk-fail td { background: rgba(244, 63, 94, 0.06); } .chk-warn td { background: rgba(245, 158, 11, 0.06); }
+.imp { font-weight: 700; font-size: 11px; letter-spacing: 0.4px; padding: 2px 7px; border-radius: 6px; }
+.imp-Critical { background: rgba(244, 63, 94, 0.18); color: var(--danger); }
+.imp-High { background: rgba(251, 113, 133, 0.14); color: #fb7185; }
+.imp-Medium { background: rgba(245, 158, 11, 0.15); color: var(--warn); }
+.imp-Low { background: rgba(96, 165, 250, 0.14); color: var(--info); }
+.imp-Info { background: var(--panel2); color: var(--muted); }
+
+/* ---------------------------------------------------------------- rapor / yazdırma */
+.report { background: #fff; color: #111; border-radius: 12px; padding: 28px; }
+.report h1 { margin: 0 0 6px; font-size: 22px; } .report h3 { margin: 22px 0 8px; font-size: 15px; }
+.report th, .report td { border-bottom: 1px solid #ddd; color: #111; } .report .muted { color: #555; }
+@media print {
+  .side, .no-print { display: none !important; }
+  body, .main { background: #fff !important; padding: 0 !important; }
+  .report { border-radius: 0; padding: 0; }
+}

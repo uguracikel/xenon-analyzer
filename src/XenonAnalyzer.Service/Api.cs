@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Diagnostics;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication;
@@ -12,8 +13,9 @@ namespace XenonAnalyzer.Service;
 
 public sealed record LoginRequest(string Username, string Password);
 public sealed record SetupRequest(string Username, string Password);
-public sealed record DeviceRequest(string Name, string Host, int? Port, string? SyslogSource, string? ApiToken);
-public sealed record ConfigureRequest(string? ServerIp, bool? Reliable, bool? Overwrite);
+public sealed record DeviceRequest(string Name, string Host, int? Port, string? SyslogSource, string? ApiToken,
+    string? ApiUser = null, string? Vdom = null, bool? MonitorEnabled = null, int? PollSeconds = null);
+public sealed record DeviceCertificateRequest(string Mode, string? Sha256, string? CaPem, bool? AllowNameMismatch);
 
 public static class Api
 {
@@ -228,53 +230,67 @@ public static class Api
             return Results.Ok(new { result = result.Length == 0 ? "Etkin bildirim kanalı yok." : result });
         }).RequireAuthorization("admin").RequireRateLimiting("login");
 
-        // ------------------------------------------------------------ FortiGate cihazları
+        // ------------------------------------------------------------ FortiGate cihazları (salt okunur)
         var devices = secured.MapGroup("/devices").RequireAuthorization("admin");
 
-        devices.MapGet("", async (DeviceStore store, IngestStats stats, CancellationToken ct) =>
+        devices.MapGet("", async (DeviceStore store, IngestStats stats, MonitoringService mon, CancellationToken ct) =>
         {
             var list = await store.ListAsync(ct);
             var seen = stats.Devices;
             return Results.Ok(list.Select(d => new
             {
-                d.Id, d.Name, d.Host, d.Port, d.SyslogSource, hasToken = !string.IsNullOrEmpty(d.ApiTokenProtected),
-                certPinned = d.CertThumbprint is not null, d.Serial, d.Model, d.Version, d.Hostname, d.LastCheck, d.LastStatus,
-                suggestedServerIp = DeviceService.LocalIpFor(d.Host),
+                d.Id, d.Name, d.Host, d.Port, d.SyslogSource, d.ApiUser, d.Vdom, hasToken = !string.IsNullOrEmpty(d.ApiTokenProtected),
+                certMode = d.CertMode.ToString(), d.CertSha256, hasCa = !string.IsNullOrEmpty(d.CaPem), d.AllowNameMismatch,
+                d.Serial, d.Model, d.Version, d.Hostname, d.LastCheck, d.LastOk, d.LastStatus, d.MonitorEnabled, d.PollSeconds,
+                notReady = DeviceService.NotReadyReason(d),
+                checks = d.Checks is null ? null : JsonSerializer.Deserialize<List<ConnectionCheck>>(d.Checks, AlertStore.Json),
+                online = mon.Get(d.Id)?.Online,
+                xenonIp = DeviceServiceNet.LocalIpFor(d.Host),
                 logs = seen.TryGetValue(d.EffectiveSyslogSource, out var s) ? new { s.Count, s.LastSeen } : null,
             }));
         });
 
         devices.MapPost("", async (DeviceRequest req, DeviceStore store, DeviceService svc, ClaimsPrincipal user, HttpContext http, UserStore users, CancellationToken ct) =>
         {
-            if (string.IsNullOrWhiteSpace(req.Name) || !System.Net.IPAddress.TryParse(req.Host?.Trim(), out _))
-                return Results.Problem("Ad ve geçerli bir IP adresi gerekli.", statusCode: 400);
-            if (!string.IsNullOrWhiteSpace(req.SyslogSource) && !System.Net.IPAddress.TryParse(req.SyslogSource.Trim(), out _))
-                return Results.Problem("Syslog kaynak IP'si geçersiz.", statusCode: 400);
+            var err = Validate(req);
+            if (err is not null) return Results.Problem(err, statusCode: 400);
             var id = await store.AddAsync(new Device
             {
                 Name = req.Name.Trim(), Host = req.Host!.Trim(), Port = Math.Clamp(req.Port ?? 443, 1, 65535),
-                SyslogSource = string.IsNullOrWhiteSpace(req.SyslogSource) ? null : req.SyslogSource.Trim(),
-                ApiTokenProtected = svc.Protect(req.ApiToken),
+                SyslogSource = Clean(req.SyslogSource), ApiUser = Clean(req.ApiUser), Vdom = Clean(req.Vdom),
+                ApiTokenProtected = svc.Protect(req.ApiToken), MonitorEnabled = req.MonitorEnabled ?? true,
+                PollSeconds = Math.Clamp(req.PollSeconds ?? 60, 30, 3600),
             }, ct);
             await svc.ApplyAllowListAsync(ct);
             await users.WriteAuditAsync(user.Identity?.Name, ClientIp(http), "device-add", req.Host, ct);
             return Results.Ok(new { id });
         });
 
-        devices.MapPut("/{id:long}", async (long id, DeviceRequest req, DeviceStore store, DeviceService svc, ClaimsPrincipal user, HttpContext http, UserStore users, CancellationToken ct) =>
+        devices.MapPut("/{id:long}", async (long id, DeviceRequest req, DeviceStore store, DeviceService svc, MonitoringService mon, ClaimsPrincipal user, HttpContext http, UserStore users, CancellationToken ct) =>
         {
             var d = await store.GetAsync(id, ct);
             if (d is null) return Results.NotFound();
-            if (string.IsNullOrWhiteSpace(req.Name) || !System.Net.IPAddress.TryParse(req.Host?.Trim(), out _))
-                return Results.Problem("Ad ve geçerli bir IP adresi gerekli.", statusCode: 400);
-            if (d.Host != req.Host!.Trim() || d.Port != (req.Port ?? d.Port)) d.CertThumbprint = null; // adres değişti: sertifikayı yeniden öğren
+            var err = Validate(req);
+            if (err is not null) return Results.Problem(err, statusCode: 400);
+            var newPort = Math.Clamp(req.Port ?? d.Port, 1, 65535);
+            if (d.Host != req.Host!.Trim() || d.Port != newPort)
+            {
+                // adres değişti: sertifika yeniden onaylanmalı
+                d.CertMode = XenonAnalyzer.Core.FortiGate.CertificateMode.NotConfigured;
+                d.CertSha256 = null;
+            }
             d.Name = req.Name.Trim();
             d.Host = req.Host.Trim();
-            d.Port = Math.Clamp(req.Port ?? d.Port, 1, 65535);
-            d.SyslogSource = string.IsNullOrWhiteSpace(req.SyslogSource) ? null : req.SyslogSource.Trim();
+            d.Port = newPort;
+            d.SyslogSource = Clean(req.SyslogSource);
+            d.ApiUser = Clean(req.ApiUser);
+            d.Vdom = Clean(req.Vdom);
+            d.MonitorEnabled = req.MonitorEnabled ?? d.MonitorEnabled;
+            d.PollSeconds = Math.Clamp(req.PollSeconds ?? d.PollSeconds, 30, 3600);
             if (!string.IsNullOrWhiteSpace(req.ApiToken)) d.ApiTokenProtected = svc.Protect(req.ApiToken);
             await store.UpdateAsync(d, ct);
             await svc.ApplyAllowListAsync(ct);
+            mon.PollSoon(id);
             await users.WriteAuditAsync(user.Identity?.Name, ClientIp(http), "device-update", d.Host, ct);
             return Results.Ok();
         });
@@ -287,47 +303,153 @@ public static class Api
             return Results.Ok();
         });
 
-        devices.MapPost("/{id:long}/reset-cert", async (long id, DeviceStore store, CancellationToken ct) =>
+        // Sunulan sertifikayı GÜVENMEDEN okur (kullanıcı inceleyip onaylasın diye)
+        devices.MapGet("/{id:long}/certificate", async (long id, DeviceStore store, CancellationToken ct) =>
         {
             var d = await store.GetAsync(id, ct);
             if (d is null) return Results.NotFound();
-            d.CertThumbprint = null;
+            try
+            {
+                var (info, errors, _) = await FortiGateClient.FetchCertificateAsync(d.Host, d.Port, ct);
+                return Results.Ok(new { ok = true, info, systemErrors = errors.ToString(), trustedBySystem = errors == System.Net.Security.SslPolicyErrors.None, currentMode = d.CertMode.ToString(), d.CertSha256 });
+            }
+            catch (FortiGateException ex)
+            {
+                return Results.Ok(new { ok = false, message = ex.Message });
+            }
+        });
+
+        // Kullanıcının sertifika kararı: System / Pinned (gösterilen parmak izi) / CustomCa (PEM)
+        devices.MapPost("/{id:long}/certificate", async (long id, DeviceCertificateRequest req, DeviceStore store, MonitoringService mon, ClaimsPrincipal user, HttpContext http, UserStore users, CancellationToken ct) =>
+        {
+            var d = await store.GetAsync(id, ct);
+            if (d is null) return Results.NotFound();
+            if (!Enum.TryParse<XenonAnalyzer.Core.FortiGate.CertificateMode>(req.Mode, true, out var mode))
+                return Results.Problem("Geçersiz sertifika modu.", statusCode: 400);
+
+            switch (mode)
+            {
+                case XenonAnalyzer.Core.FortiGate.CertificateMode.Pinned:
+                    if (string.IsNullOrWhiteSpace(req.Sha256)) return Results.Problem("Onaylanacak parmak izi gerekli.", statusCode: 400);
+                    // Kullanıcının gördüğü parmak izi, şu an sunulan sertifikayla aynı olmalı
+                    var (info, _, _) = await FortiGateClient.FetchCertificateAsync(d.Host, d.Port, ct);
+                    var fp = XenonAnalyzer.Core.FortiGate.CertificatePolicy.NormalizeFingerprint(req.Sha256);
+                    if (fp != info.Sha256) return Results.Problem("Sunulan sertifika, onayladığınız parmak iziyle eşleşmiyor. Sayfayı yenileyip tekrar inceleyin.", statusCode: 409);
+                    d.CertSha256 = fp;
+                    d.CaPem = null;
+                    break;
+                case XenonAnalyzer.Core.FortiGate.CertificateMode.CustomCa:
+                    if (string.IsNullOrWhiteSpace(req.CaPem) || !req.CaPem.Contains("BEGIN CERTIFICATE", StringComparison.Ordinal))
+                        return Results.Problem("PEM biçiminde CA sertifikası gerekli.", statusCode: 400);
+                    if (req.CaPem.Contains("PRIVATE KEY", StringComparison.OrdinalIgnoreCase))
+                        return Results.Problem("Özel anahtar içeren PEM yüklemeyin; yalnızca sertifika gerekli.", statusCode: 400);
+                    d.CaPem = req.CaPem.Trim();
+                    d.CertSha256 = null;
+                    break;
+                case XenonAnalyzer.Core.FortiGate.CertificateMode.System:
+                case XenonAnalyzer.Core.FortiGate.CertificateMode.NotConfigured:
+                    d.CertSha256 = null;
+                    d.CaPem = null;
+                    break;
+            }
+            d.CertMode = mode;
+            d.AllowNameMismatch = req.AllowNameMismatch ?? false;
             await store.UpdateAsync(d, ct);
+            mon.PollSoon(id);
+            await users.WriteAuditAsync(user.Identity?.Name, ClientIp(http), "device-certificate", $"{d.Host} {mode} {d.CertSha256}", ct);
             return Results.Ok();
         });
 
-        devices.MapPost("/{id:long}/test", async (long id, DeviceStore store, DeviceService svc, CancellationToken ct) =>
+        devices.MapPost("/{id:long}/test", async (long id, DeviceStore store, DeviceService svc, MonitoringService mon, CancellationToken ct) =>
         {
             var d = await store.GetAsync(id, ct);
             if (d is null) return Results.NotFound();
-            try
-            {
-                var st = await svc.TestAsync(d, ct);
-                return Results.Ok(new { ok = true, message = $"Bağlantı başarılı: {st.Hostname} ({st.Model}, {st.Version}, seri {st.Serial})" });
-            }
-            catch (FortiGateException ex)
-            {
-                return Results.Ok(new { ok = false, message = ex.Message });
-            }
+            var checks = await svc.RunChecksAsync(d, ct);
+            mon.PollSoon(id);
+            return Results.Ok(checks);
+        }).RequireRateLimiting("login");
+
+        devices.MapGet("/{id:long}/commands", async (long id, DeviceStore store, DeviceService svc, CancellationToken ct) =>
+        {
+            var d = await store.GetAsync(id, ct);
+            if (d is null) return Results.NotFound();
+            var ip = DeviceServiceNet.LocalIpFor(d.Host) ?? "<XENON_SUNUCU_IP>";
+            return Results.Ok(new { syslog = svc.SyslogCommands(d), readOnlyProfile = DeviceService.ReadOnlyProfileCommands(ip) });
         });
 
-        devices.MapPost("/{id:long}/configure-syslog", async (long id, ConfigureRequest req, DeviceStore store, DeviceService svc, ClaimsPrincipal user, HttpContext http, UserStore users, CancellationToken ct) =>
+        // ------------------------------------------------------------ FortiGate izleme (tüm kullanıcılar okuyabilir)
+        var monitoring = secured.MapGroup("/monitoring");
+
+        monitoring.MapGet("/overview", async (DeviceStore store, MonitoringService mon, IngestStats stats, CancellationToken ct) =>
+        {
+            var list = await store.ListAsync(ct);
+            var result = new List<object>();
+            foreach (var d in list)
+            {
+                var st = await mon.LoadAsync(d.Id, ct);
+                var wans = st?.Interfaces.Where(i => string.Equals(i.Role, "wan", StringComparison.OrdinalIgnoreCase) && i.AdminUp != false).ToList() ?? [];
+                var staticVpn = st?.Ipsec.Where(t => !t.IsDialup).ToList() ?? [];
+                result.Add(new
+                {
+                    d.Id, d.Name, d.Host, d.Model, d.Version, d.Serial, d.Hostname,
+                    notReady = DeviceService.NotReadyReason(d), monitorEnabled = d.MonitorEnabled,
+                    online = st?.Online, lastSuccess = st?.LastSuccess, lastError = st?.LastError ?? (d.LastStatus == "ok" ? null : d.LastStatus),
+                    cpu = st?.System?.CpuPercent, mem = st?.System?.MemPercent, disk = st?.System?.DiskPercent,
+                    sessions = st?.System?.Sessions, setupRate = st?.System?.SessionSetupRate, uptime = st?.System?.UptimeSeconds,
+                    tempMax = st?.System?.Temperatures.Count > 0 ? st.System.Temperatures.Max(t => t.Value) : (double?)null,
+                    haMode = st?.Ha?.Mode, haMembers = st?.Ha?.Members.Count,
+                    wanUp = wans.Count(w => w.Link == true), wanTotal = wans.Count,
+                    vpnUp = staticVpn.Count(t => t.Up), vpnTotal = staticVpn.Count,
+                    dialupUp = st?.Ipsec.Count(t => t.IsDialup && t.Up),
+                    sslUsers = st?.SslVpn.Count,
+                    syslog = stats.Devices.TryGetValue(d.EffectiveSyslogSource, out var s) ? new { s.Count, s.LastSeen } : null,
+                });
+            }
+            return Results.Ok(result);
+        });
+
+        monitoring.MapGet("/{id:long}/state", async (long id, DeviceStore store, MonitoringService mon, CancellationToken ct) =>
         {
             var d = await store.GetAsync(id, ct);
             if (d is null) return Results.NotFound();
-            var server = string.IsNullOrWhiteSpace(req.ServerIp) ? DeviceService.LocalIpFor(d.Host) : req.ServerIp.Trim();
-            if (server is null || !System.Net.IPAddress.TryParse(server, out _))
-                return Results.Problem("Xenon sunucusunun IP adresi belirlenemedi; elle girin.", statusCode: 400);
-            try
+            var st = await mon.LoadAsync(id, ct);
+            return Results.Ok(new { device = new { d.Id, d.Name, d.Host, d.Model, d.Version, d.Serial, d.Hostname, d.PollSeconds, notReady = DeviceService.NotReadyReason(d) }, state = st });
+        });
+
+        monitoring.MapGet("/{id:long}/metrics", async (long id, string keys, int? hours, int? points, MetricStore metrics, CancellationToken ct) =>
+        {
+            var to = DateTimeOffset.UtcNow;
+            var from = to.AddHours(-Math.Clamp(hours ?? 24, 1, 24 * 400));
+            var list = keys.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            return Results.Ok(await metrics.QueryAsync(id, list, from, to, points ?? 300, ct));
+        });
+
+        monitoring.MapGet("/{id:long}/keys", async (long id, string prefix, MetricStore metrics, CancellationToken ct)
+            => Results.Ok(await metrics.KeysAsync(id, prefix, DateTimeOffset.UtcNow.AddDays(-1), ct)));
+
+        // Günlük / haftalık / aylık karşılaştırma (önceki dönemle)
+        monitoring.MapGet("/{id:long}/compare", async (long id, string key, MetricStore metrics, CancellationToken ct) =>
+        {
+            var now = DateTimeOffset.UtcNow;
+            async Task<object> Period(string label, TimeSpan len)
             {
-                var msg = await svc.ConfigureSyslogAsync(d, server, req.Reliable ?? true, req.Overwrite ?? false, ct);
-                await users.WriteAuditAsync(user.Identity?.Name, ClientIp(http), "device-configure-syslog", $"{d.Host} → {server}", ct);
-                return Results.Ok(new { ok = true, message = msg });
+                var cur = await metrics.StatsAsync(id, key, now - len, now, ct);
+                var prev = await metrics.StatsAsync(id, key, now - len - len, now - len, ct);
+                return new { label, current = new { avg = cur.Avg, min = cur.Min, max = cur.Max, samples = cur.Count }, previous = new { avg = prev.Avg, min = prev.Min, max = prev.Max, samples = prev.Count } };
             }
-            catch (FortiGateException ex)
+            return Results.Ok(new[]
             {
-                return Results.Ok(new { ok = false, message = ex.Message });
-            }
+                await Period("Günlük (son 24 sa / önceki 24 sa)", TimeSpan.FromDays(1)),
+                await Period("Haftalık (son 7 gün / önceki 7 gün)", TimeSpan.FromDays(7)),
+                await Period("Aylık (son 30 gün / önceki 30 gün)", TimeSpan.FromDays(30)),
+            });
+        });
+
+        // ------------------------------------------------------------ trafik analizi (syslog)
+        secured.MapGet("/traffic", async (int? hours, string? device, TrafficQuery q, CancellationToken ct) =>
+        {
+            var to = DateTimeOffset.UtcNow;
+            return Results.Ok(await q.GetAsync(to.AddHours(-Math.Clamp(hours ?? 24, 1, 24 * 90)), to, device, ct));
         });
 
         secured.MapGet("/fortigate-setup", (HttpContext http, IOptions<AppOptions> opt) =>
@@ -357,6 +479,18 @@ public static class Api
                 """, "text/plain; charset=utf-8");
         });
     }
+
+    private static string? Validate(DeviceRequest req)
+    {
+        if (string.IsNullOrWhiteSpace(req.Name)) return "Cihaz adı gerekli.";
+        if (!System.Net.IPAddress.TryParse(req.Host?.Trim(), out _)) return "Geçerli bir IP adresi gerekli.";
+        if (!string.IsNullOrWhiteSpace(req.SyslogSource) && !System.Net.IPAddress.TryParse(req.SyslogSource.Trim(), out _)) return "Syslog kaynak IP'si geçersiz.";
+        if (!string.IsNullOrWhiteSpace(req.Vdom) && !System.Text.RegularExpressions.Regex.IsMatch(req.Vdom.Trim(), "^[A-Za-z0-9_.-]{1,31}$")) return "VDOM adı geçersiz.";
+        if (!string.IsNullOrWhiteSpace(req.ApiUser) && !System.Text.RegularExpressions.Regex.IsMatch(req.ApiUser.Trim(), "^[A-Za-z0-9_.@-]{1,64}$")) return "API kullanıcı adı geçersiz.";
+        return null;
+    }
+
+    private static string? Clean(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
 
     private static bool IsLocal(HttpContext http)
     {
