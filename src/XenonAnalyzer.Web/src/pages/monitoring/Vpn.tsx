@@ -26,10 +26,11 @@ export function MonVpn() {
         <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>{picker}<Hours hours={hours} set={setHours} /></div>
       </div>
       <Card title={`Site-to-site IPsec tünelleri (${site.filter((t) => t.up).length}/${site.length} açık)`}>
-        {site.length === 0 ? <Empty text="Site-to-site tünel yok." /> : <TunnelTable rows={site} />}
+        {s?.unsupported?.ipsec ? <div className="error">IPsec tünel bilgisi alınamadı: {s.unsupported.ipsec} API kullanıcısının profilinde <b>VPN: Read</b> yetkisi olmalı.</div>
+          : site.length === 0 ? <Empty text="Site-to-site tünel yok." /> : <TunnelTable rows={site} />}
       </Card>
       <Card title={`Uzak kullanıcı (dial-up) IPsec bağlantıları (${dial.length})`}>
-        {dial.length === 0 ? <Empty text="Şu an bağlı dial-up kullanıcı yok." /> : <TunnelTable rows={dial} showUser />}
+        {s?.unsupported?.ipsec ? <Empty text="IPsec verisi alınamadı (yukarıya bakın)." /> : dial.length === 0 ? <Empty text="Şu an bağlı dial-up kullanıcı yok." /> : <TunnelTable rows={dial} showUser />}
       </Card>
       <Card title={`SSL-VPN kullanıcıları (${s?.sslVpn.length ?? 0})`}>
         {(s?.sslVpn.length ?? 0) === 0 ? <Empty text={s?.unsupported?.sslvpn ? `SSL-VPN verisi alınamadı: ${s.unsupported.sslvpn}` : 'Bağlı SSL-VPN kullanıcısı yok.'} /> : (

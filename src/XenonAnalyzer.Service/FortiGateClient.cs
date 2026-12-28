@@ -390,7 +390,13 @@ public sealed class DeviceService
             if (writable.Count > 0)
                 add(id, name, Fail, $"'{profile}' profilinde yazma yetkisi var: {string.Join(", ", writable.Take(6))}. Tümünü 'Read' veya 'None' yapın.{trustText}");
             else
-                add(id, name, trust.Count == 0 ? Warn : Ok, $"'{profile}' profili yalnızca okuma yetkili.{trustText}");
+            {
+                // İzleme için gereken okuma izinleri: eksikse ilgili sayfa boş kalır.
+                var needed = new (string Key, string Label)[] { ("sysgrp", "System"), ("netgrp", "Network"), ("vpngrp", "VPN"), ("loggrp", "Log & Report") };
+                var missing = needed.Where(n => string.Equals(MonitorParser.Str(prof?[n.Key]), "none", StringComparison.OrdinalIgnoreCase)).Select(n => n.Label).ToList();
+                var missText = missing.Count == 0 ? "" : $" Eksik okuma izni: {string.Join(", ", missing)} (ilgili izleme sayfaları boş kalır; 'Read' yapın).";
+                add(id, name, trust.Count == 0 || missing.Count > 0 ? Warn : Ok, $"'{profile}' profili yalnızca okuma yetkili.{missText}{trustText}");
+            }
         }
         catch (FortiGateException ex) when (ex.Status is HttpStatusCode.Forbidden or HttpStatusCode.NotFound)
         {
