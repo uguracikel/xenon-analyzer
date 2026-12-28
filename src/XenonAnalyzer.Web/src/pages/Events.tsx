@@ -5,6 +5,7 @@ import { Card, Drawer, ErrorBox, Loading, LogTable, RangePicker, TopList, type C
 import { num, KIND_LABELS, CATEGORY_LABELS } from '../format';
 import type { Nav, NavParams } from '../App';
 import { useDeviceSelection } from '../deviceSelection';
+import { Board } from '../components/Board';
 
 export interface EventsConfig {
   title: string;
@@ -83,8 +84,7 @@ export function Events({ config, params, nav }: { config: EventsConfig; params: 
       )}
 
       {config.tops && config.tops.length > 0 && (
-        <div className="grid3">
-          {config.tops.map((t) => (
+        <Board id={'tops-' + config.title} items={config.tops.map((t) => ({ key: t.field, node: (
             <TopCard key={t.field} field={t.field} label={t.label} extraLabel={t.extraLabel} hours={hours} filters={filters} device={sel.logDevices} nav={nav} onPick={(v) => {
               const next = { ...filters };
               if (t.field === 'srcip' || t.field === 'remip') next.srcIp = v;
@@ -94,8 +94,7 @@ export function Events({ config, params, nav }: { config: EventsConfig; params: 
               else { next.field = t.field; next.value = v; }
               setFilters(next); setDraft(next); setPage(1);
             }} />
-          ))}
-        </div>
+          ) }))} />
       )}
 
       <Card

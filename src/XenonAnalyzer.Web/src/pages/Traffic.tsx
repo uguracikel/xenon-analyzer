@@ -3,6 +3,7 @@ import { Card, Chart, Empty, ErrorBox, Loading } from '../components/all';
 import { useApi } from '../hooks';
 import { bytes, num } from '../format';
 import { Hours, timeLabel } from './monitoring/common';
+import { Board } from '../components/Board';
 import { useDeviceSelection } from '../deviceSelection';
 import { qs } from '../api';
 
@@ -52,15 +53,15 @@ export function Traffic() {
       <Card title={hours <= 26 ? 'Saatlik kullanım' : hours <= 192 ? '3 saatlik kullanım' : 'Günlük kullanım'}>
         {data.sessions === 0 ? <Empty text="Bu aralıkta trafik logu yok. FortiGate'te 'forward-traffic' syslog filtresinin açık olduğundan emin olun." /> : tl && <Chart option={tl} height={280} />}
       </Card>
-      <div className="grid3">
-        <TopCard title="En çok trafik yapan IP'ler" items={data.topSources} keyLabel="Kaynak IP" extra="Kullanıcı / PC" />
-        <TopCard title="En çok trafik yapan kullanıcılar / bilgisayarlar" items={data.topUsers} keyLabel="Kullanıcı / bilgisayar" extra="Tür" />
-        <TopCard title="En çok gidilen hedefler" items={data.topDestinations} keyLabel="Hedef" extra="Ülke" />
-        <TopCard title="Port bazlı trafik" items={data.topPorts} keyLabel="Port" extra="Servis" />
-        <TopCard title="Protokol bazlı trafik" items={data.topProtocols} keyLabel="Protokol" />
-        <TopCard title="Uygulamalar" items={data.topApps} keyLabel="Uygulama" extra="Kategori" />
-        <TopCard title="En yoğun arayüz yönleri" items={data.topInterfaces} keyLabel="Kaynak → hedef arayüz" />
-      </div>
+      <Board id="traffic" items={[
+        { key: 'sources', node: <TopCard title="En çok trafik yapan IP'ler" items={data.topSources} keyLabel="Kaynak IP" extra="Kullanıcı / PC" /> },
+        { key: 'users', node: <TopCard title="En çok trafik yapan kullanıcılar / bilgisayarlar" items={data.topUsers} keyLabel="Kullanıcı / bilgisayar" extra="Tür" /> },
+        { key: 'dest', node: <TopCard title="En çok gidilen hedefler" items={data.topDestinations} keyLabel="Hedef" extra="Ülke" /> },
+        { key: 'ports', node: <TopCard title="Port bazlı trafik" items={data.topPorts} keyLabel="Port" extra="Servis" /> },
+        { key: 'apps', node: <TopCard title="Uygulamalar" items={data.topApps} keyLabel="Uygulama" extra="Kategori" /> },
+        { key: 'ifaces', node: <TopCard title="En yoğun arayüz yönleri" items={data.topInterfaces} keyLabel="Kaynak → hedef arayüz" /> },
+        { key: 'proto', node: <TopCard title="Protokol bazlı trafik" items={data.topProtocols} keyLabel="Protokol" /> },
+      ]} />
     </>
   );
 }
@@ -71,7 +72,7 @@ function TopCard({ title, items, keyLabel, extra }: { title: string; items: Traf
     <Card title={title}>
       {items.length === 0 ? <Empty text="Veri yok." /> : (
         <table className="top">
-          <thead><tr><th>{keyLabel}</th>{extra && <th>{extra}</th>}<th className="right">Trafik</th><th className="right" style={{ width: 70 }}>Oturum</th></tr></thead>
+          <thead><tr><th>{keyLabel}</th>{extra && <th>{extra}</th>}<th className="right">Trafik</th><th className="right">Oturum</th></tr></thead>
           <tbody>{items.map((i) => (
             <tr key={i.key}>
               <td className="mono" title={i.key}>{i.key}</td>
