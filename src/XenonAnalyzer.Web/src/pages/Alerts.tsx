@@ -18,10 +18,11 @@ interface Rule {
   cooldownMinutes: number; silentMinutes: number;
 }
 
+interface Channel { enabled: boolean; minLevel: Level; rules?: string[] | null }
 interface NotifySettings {
-  telegram: { enabled: boolean; botToken?: string; chatId?: string; minLevel: Level };
-  email: { enabled: boolean; host?: string; port: number; useTls: boolean; username?: string; password?: string; from?: string; to?: string; minLevel: Level };
-  webhook: { enabled: boolean; url?: string; minLevel: Level };
+  telegram: Channel & { botToken?: string; chatId?: string };
+  email: Channel & { host?: string; port: number; useTls: boolean; ssl?: boolean; username?: string; password?: string; from?: string; to?: string };
+  webhook: Channel & { url?: string };
   panelUrl?: string;
 }
 
@@ -177,12 +178,13 @@ function NumInput({ value, onChange, disabled, suffix }: { value: number; onChan
 
 function Notify() {
   const { data, error } = useApi<NotifySettings>('/api/notifications');
+  const rules = useApi<Rule[]>('/api/alert-rules');
   const [s, setS] = useState<NotifySettings | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => { if (data) setS(data); }, [data]);
   if (error) return <ErrorBox error={error} />;
-  if (!s) return <Loading />;
+  if (!s || !rules.data) return <Loading />;
 
   const save = async () => {
     setBusy(true); setMsg(null);
@@ -196,57 +198,130 @@ function Notify() {
     catch (e) { setMsg(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
   };
-  const lvl = (v: Level, on: (l: Level) => void) => (
-    <select value={v} onChange={(e) => on(e.target.value as Level)}>
-      {Object.entries(LEVEL_LABEL).map(([k, l]) => <option key={k} value={k}>{l} ve üstü</option>)}
-    </select>
-  );
+  const email = s.email;
+  const setEmail = (e: Partial<NotifySettings['email']>) => setS({ ...s, email: { ...s.email, ...e } });
+  const security = email.ssl ? 'ssl' : email.useTls ? 'starttls' : 'none';
 
   return (
     <>
-      <div className="grid3">
+      <Card title={<label className="check"><input type="checkbox" checked={email.enabled} onChange={(e) => setEmail({ enabled: e.target.checked })} /> E-posta bildirimi</label>}>
+        <div className="grid2">
+          <div className="form">
+            <h4 className="sub">SMTP sunucusu</h4>
+            <div className="row2">
+              <label>Sunucu<input value={email.host ?? ''} onChange={(e) => setEmail({ host: e.target.value })} placeholder="smtp.firma.com.tr" /></label>
+              <label>Port<input type="number" value={email.port} onChange={(e) => setEmail({ port: Number(e.target.value) || 587 })} /></label>
+            </div>
+            <label>Güvenlik
+              <select value={security} onChange={(e) => {
+                const v = e.target.value;
+                setEmail({ ssl: v === 'ssl', useTls: v === 'starttls', port: v === 'ssl' ? 465 : v === 'starttls' ? 587 : 25 });
+              }}>
+                <option value="starttls">STARTTLS (genelde 587) — Office 365, Gmail</option>
+                <option value="ssl">SSL/TLS (genelde 465) — cPanel, Yandex</option>
+                <option value="none">Şifresiz (yalnızca iç ağ sunucusu, 25)</option>
+              </select>
+            </label>
+            <div className="row2">
+              <label>Kullanıcı adı<input value={email.username ?? ''} onChange={(e) => setEmail({ username: e.target.value })} autoComplete="off" /></label>
+              <label>Şifre<input type="password" value={email.password ?? ''} onChange={(e) => setEmail({ password: e.target.value })} autoComplete="new-password" /></label>
+            </div>
+            <label>Gönderen adresi<input value={email.from ?? ''} onChange={(e) => setEmail({ from: e.target.value })} placeholder="xenon@firma.com.tr" /></label>
+            <label>Alıcılar (virgülle ayırın)<input value={email.to ?? ''} onChange={(e) => setEmail({ to: e.target.value })} placeholder="bt@firma.com.tr, ugur@firma.com.tr" /></label>
+            <p className="muted small">Şifre Xenon'da şifreli saklanır. Gmail/Office 365'te normal şifre yerine "uygulama şifresi" gerekebilir.</p>
+          </div>
+          <div>
+            <h4 className="sub">Hangi durumlarda e-posta gönderilsin?</h4>
+            <RuleChooser rules={rules.data} ch={email} onChange={(c) => setEmail(c)} />
+          </div>
+        </div>
+      </Card>
+
+      <div className="grid2">
         <Card title={<label className="check"><input type="checkbox" checked={s.telegram.enabled} onChange={(e) => setS({ ...s, telegram: { ...s.telegram, enabled: e.target.checked } })} /> Telegram</label>}>
           <div className="form">
             <label>Bot token<input type="password" value={s.telegram.botToken ?? ''} onChange={(e) => setS({ ...s, telegram: { ...s.telegram, botToken: e.target.value } })} placeholder="123456:ABC-DEF..." autoComplete="off" /></label>
             <label>Chat ID<input value={s.telegram.chatId ?? ''} onChange={(e) => setS({ ...s, telegram: { ...s.telegram, chatId: e.target.value } })} placeholder="ör. 123456789 veya -100..." /></label>
-            <label>Gönderilecek seviye{lvl(s.telegram.minLevel, (l) => setS({ ...s, telegram: { ...s.telegram, minLevel: l } }))}</label>
             <p className="muted small">Telegram'da @BotFather ile bot oluşturun, token'ı buraya yazın. Bota bir mesaj atın; chat ID'yi @userinfobot ile öğrenebilirsiniz.</p>
-          </div>
-        </Card>
-        <Card title={<label className="check"><input type="checkbox" checked={s.email.enabled} onChange={(e) => setS({ ...s, email: { ...s.email, enabled: e.target.checked } })} /> E-posta (SMTP)</label>}>
-          <div className="form">
-            <label>SMTP sunucusu<input value={s.email.host ?? ''} onChange={(e) => setS({ ...s, email: { ...s.email, host: e.target.value } })} placeholder="smtp.firma.com" /></label>
-            <div className="row2">
-              <label>Port<input type="number" value={s.email.port} onChange={(e) => setS({ ...s, email: { ...s.email, port: Number(e.target.value) || 587 } })} /></label>
-              <label className="check" style={{ marginTop: 22 }}><input type="checkbox" checked={s.email.useTls} onChange={(e) => setS({ ...s, email: { ...s.email, useTls: e.target.checked } })} /> STARTTLS</label>
-            </div>
-            <label>Kullanıcı adı<input value={s.email.username ?? ''} onChange={(e) => setS({ ...s, email: { ...s.email, username: e.target.value } })} autoComplete="off" /></label>
-            <label>Şifre<input type="password" value={s.email.password ?? ''} onChange={(e) => setS({ ...s, email: { ...s.email, password: e.target.value } })} autoComplete="new-password" /></label>
-            <label>Gönderen<input value={s.email.from ?? ''} onChange={(e) => setS({ ...s, email: { ...s.email, from: e.target.value } })} placeholder="xenon@firma.com" /></label>
-            <label>Alıcılar (virgülle)<input value={s.email.to ?? ''} onChange={(e) => setS({ ...s, email: { ...s.email, to: e.target.value } })} placeholder="bt@firma.com" /></label>
-            <label>Gönderilecek seviye{lvl(s.email.minLevel, (l) => setS({ ...s, email: { ...s.email, minLevel: l } }))}</label>
-            <p className="muted small">Port 587 + STARTTLS desteklenir; 465 (doğrudan SSL) desteklenmez.</p>
+            <RuleChooser rules={rules.data} ch={s.telegram} onChange={(c) => setS({ ...s, telegram: { ...s.telegram, ...c } })} compact />
           </div>
         </Card>
         <Card title={<label className="check"><input type="checkbox" checked={s.webhook.enabled} onChange={(e) => setS({ ...s, webhook: { ...s.webhook, enabled: e.target.checked } })} /> Webhook</label>}>
           <div className="form">
             <label>URL<input value={s.webhook.url ?? ''} onChange={(e) => setS({ ...s, webhook: { ...s.webhook, url: e.target.value } })} placeholder="https://..." /></label>
-            <label>Gönderilecek seviye{lvl(s.webhook.minLevel, (l) => setS({ ...s, webhook: { ...s.webhook, minLevel: l } }))}</label>
             <p className="muted small">JSON POST gönderilir: <code>{'{ text, alert }'}</code>. "text" alanı Slack, Teams ve Mattermost gelen webhook'larıyla uyumludur.</p>
+            <RuleChooser rules={rules.data} ch={s.webhook} onChange={(c) => setS({ ...s, webhook: { ...s.webhook, ...c } })} compact />
           </div>
         </Card>
       </div>
       <Card>
         <div className="form" style={{ maxWidth: 560 }}>
-          <label>Panel adresi (bildirimlere bağlantı eklenir, isteğe bağlı)<input value={s.panelUrl ?? ''} onChange={(e) => setS({ ...s, panelUrl: e.target.value })} placeholder="https://xenon-sunucu:8443" /></label>
+          <label>Panel adresi (bildirimlere "Panelde aç" bağlantısı eklenir, isteğe bağlı)<input value={s.panelUrl ?? ''} onChange={(e) => setS({ ...s, panelUrl: e.target.value })} placeholder="https://192.168.100.55:8443" /></label>
         </div>
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 12 }}>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 12, flexWrap: 'wrap' }}>
           <button className="btn primary" disabled={busy} onClick={save} type="button">Kaydet</button>
           <button className="btn ghost" disabled={busy} onClick={test} type="button">Kaydet ve test bildirimi gönder</button>
-          {msg && <span className="muted">{msg}</span>}
+          {msg && <span className={msg.includes('hata') ? 'danger-text' : 'muted'}>{msg}</span>}
         </div>
       </Card>
     </>
+  );
+}
+
+/** Uyarı grupları: kural kimliğine göre. Listede olmayan (özel) kurallar "Diğer" grubuna düşer. */
+const RULE_GROUPS: { title: string; ids: string[] }[] = [
+  { title: 'Saldırı ve güvenlik', ids: ['ips-critical', 'virus', 'admin-bruteforce', 'vpn-bruteforce', 'port-scan'] },
+  { title: 'VPN', ids: ['fg-vpn-down', 'fg-vpn-up'] },
+  { title: 'İnternet / bağlantı', ids: ['fg-wan-down', 'fg-wan-up', 'fg-unreachable', 'fg-reachable', 'device-silent'] },
+  { title: 'Cihaz sağlığı', ids: ['fg-cpu', 'fg-mem', 'fg-sessions', 'fg-ha-change'] },
+  { title: 'Yönetim', ids: ['admin-login', 'config-change'] },
+];
+
+function RuleChooser({ rules, ch, onChange, compact }: { rules: Rule[]; ch: Channel; onChange: (c: Partial<Channel>) => void; compact?: boolean }) {
+  const byRule = ch.rules != null;
+  const sel = new Set(ch.rules ?? []);
+  const known = new Set(RULE_GROUPS.flatMap((g) => g.ids));
+  const groups = [...RULE_GROUPS.map((g) => ({ title: g.title, items: g.ids.map((id) => rules.find((r) => r.id === id)).filter(Boolean) as Rule[] })),
+    { title: 'Diğer (özel kurallar)', items: rules.filter((r) => !known.has(r.id)) }].filter((g) => g.items.length > 0);
+  const set = (ids: string[]) => onChange({ rules: ids });
+  const toggle = (id: string) => { const n = new Set(sel); if (n.has(id)) n.delete(id); else n.add(id); set([...n]); };
+
+  return (
+    <div className="rule-chooser">
+      <div className="seg small-seg">
+        <button type="button" className={!byRule ? 'on' : ''} onClick={() => onChange({ rules: null })}>Seviyeye göre</button>
+        <button type="button" className={byRule ? 'on' : ''} onClick={() => set(byRule ? [...sel] : rules.filter((r) => r.level === 'Critical').map((r) => r.id))}>Seçtiğim uyarılarda</button>
+      </div>
+      {!byRule ? (
+        <label className="lvl-row">Şu seviye ve üstü:
+          <select value={ch.minLevel} onChange={(e) => onChange({ minLevel: e.target.value as Level })}>
+            {Object.entries(LEVEL_LABEL).map(([k, l]) => <option key={k} value={k}>{l} ve üstü</option>)}
+          </select>
+        </label>
+      ) : (
+        <>
+          <div className="chooser-tools small">
+            <a onClick={() => set(rules.map((r) => r.id))}>Hepsi</a> · <a onClick={() => set([])}>Hiçbiri</a> · <a onClick={() => set(rules.filter((r) => r.level === 'Critical').map((r) => r.id))}>Yalnız kritikler</a>
+            <span className="muted"> — {sel.size} uyarı seçili</span>
+          </div>
+          <div className={compact ? 'chooser compact' : 'chooser'}>
+            {groups.map((g) => (
+              <div key={g.title} className="chooser-group">
+                <div className="chooser-title">{g.title}</div>
+                {g.items.map((r) => (
+                  <label key={r.id} className={`check chooser-item${r.enabled ? '' : ' off'}`} title={r.description}>
+                    <input type="checkbox" checked={sel.has(r.id)} onChange={() => toggle(r.id)} />
+                    <span>{r.name}</span>
+                    <span className={`lvl lvl-${r.level}`}>{LEVEL_LABEL[r.level]}</span>
+                    {!r.enabled && <span className="muted small">(kural kapalı — Kurallar sekmesinden açın)</span>}
+                  </label>
+                ))}
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
   );
 }
 

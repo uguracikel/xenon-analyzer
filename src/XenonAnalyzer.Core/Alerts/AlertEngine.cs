@@ -381,6 +381,24 @@ public sealed class AlertEngine : ILogObserver
         },
         new()
         {
+            Id = "fg-vpn-up", BuiltIn = true, Name = "VPN tüneli yeniden açıldı", Level = AlertLevel.Info,
+            Description = "Düşen site-to-site IPsec tüneli tekrar açıldı (arızanın bittiğini bildirir).",
+            Type = AlertRuleType.State, Metric = "vpn-up", CooldownMinutes = 5,
+        },
+        new()
+        {
+            Id = "fg-wan-up", BuiltIn = true, Name = "WAN hattı geri geldi", Level = AlertLevel.Info,
+            Description = "Kopan WAN bağlantısı veya SD-WAN üyesi tekrar çalışıyor.",
+            Type = AlertRuleType.State, Metric = "wan-up", CooldownMinutes = 5,
+        },
+        new()
+        {
+            Id = "fg-reachable", BuiltIn = true, Name = "FortiGate'e yeniden ulaşıldı", Level = AlertLevel.Info,
+            Description = "Bağlantısı kesilen FortiGate'e API ile tekrar ulaşılabiliyor.",
+            Type = AlertRuleType.State, Metric = "reachable", CooldownMinutes = 5,
+        },
+        new()
+        {
             Id = "fg-ha-change", BuiltIn = true, Name = "HA durumu değişti", Level = AlertLevel.Critical,
             Description = "HA modu, üye sayısı veya birincil/ikincil rolleri değişti.",
             Type = AlertRuleType.State, Metric = "ha", CooldownMinutes = 10,

@@ -19,33 +19,46 @@ public sealed class NotificationSettings
     public string? PanelUrl { get; set; }
 }
 
-public sealed class TelegramSettings
+/// <summary>
+/// Kanalın hangi alarmlarda gönderim yapacağı. <see cref="Rules"/> boşsa (null) seviyeye göre
+/// (<c>MinLevel</c>), doluysa yalnızca listedeki kurallarda gönderilir.
+/// </summary>
+public abstract class ChannelSettings
 {
     public bool Enabled { get; set; }
-    public string? BotToken { get; set; }
-    public string? ChatId { get; set; }
-    public AlertLevel MinLevel { get; set; } = AlertLevel.Warning;
+    public string[]? Rules { get; set; }
+
+    public abstract AlertLevel MinLevel { get; set; }
+
+    public bool Wants(Alert a) => Rules is null ? a.Level >= MinLevel : Rules.Contains(a.RuleId, StringComparer.Ordinal);
 }
 
-public sealed class EmailSettings
+public sealed class TelegramSettings : ChannelSettings
 {
-    public bool Enabled { get; set; }
+    public string? BotToken { get; set; }
+    public string? ChatId { get; set; }
+    public override AlertLevel MinLevel { get; set; } = AlertLevel.Warning;
+}
+
+public sealed class EmailSettings : ChannelSettings
+{
     public string? Host { get; set; }
     public int Port { get; set; } = 587;
-    /// <summary>STARTTLS kullan (587). Not: 465 (doğrudan SSL) desteklenmez.</summary>
+    /// <summary>STARTTLS kullan (genelde 587). <see cref="Ssl"/> açıksa yok sayılır.</summary>
     public bool UseTls { get; set; } = true;
+    /// <summary>Doğrudan SSL/TLS bağlantı (genelde 465).</summary>
+    public bool Ssl { get; set; }
     public string? Username { get; set; }
     public string? Password { get; set; }
     public string? From { get; set; }
     public string? To { get; set; }
-    public AlertLevel MinLevel { get; set; } = AlertLevel.Critical;
+    public override AlertLevel MinLevel { get; set; } = AlertLevel.Critical;
 }
 
-public sealed class WebhookSettings
+public sealed class WebhookSettings : ChannelSettings
 {
-    public bool Enabled { get; set; }
     public string? Url { get; set; }
-    public AlertLevel MinLevel { get; set; } = AlertLevel.Warning;
+    public override AlertLevel MinLevel { get; set; } = AlertLevel.Warning;
 }
 
 /// <summary>Bildirim ayarlarını okur/yazar; gizli alanları DataProtection ile şifreler.</summary>
@@ -150,11 +163,11 @@ public sealed class NotificationService : BackgroundService
         var results = new List<string>();
         var text = Format(a, s.PanelUrl);
 
-        if (s.Telegram.Enabled && (force || a.Level >= s.Telegram.MinLevel))
+        if (s.Telegram.Enabled && (force || s.Telegram.Wants(a)))
             results.Add("telegram:" + await TryAsync(() => SendTelegramAsync(s.Telegram, text, ct)).ConfigureAwait(false));
-        if (s.Email.Enabled && (force || a.Level >= s.Email.MinLevel))
-            results.Add("email:" + await TryAsync(() => SendEmailAsync(s.Email, a, text, ct)).ConfigureAwait(false));
-        if (s.Webhook.Enabled && (force || a.Level >= s.Webhook.MinLevel))
+        if (s.Email.Enabled && (force || s.Email.Wants(a)))
+            results.Add("email:" + await TryAsync(() => SendEmailAsync(s.Email, a, text, s.PanelUrl, ct)).ConfigureAwait(false));
+        if (s.Webhook.Enabled && (force || s.Webhook.Wants(a)))
             results.Add("webhook:" + await TryAsync(() => SendWebhookAsync(s.Webhook, a, text, ct)).ConfigureAwait(false));
 
         return string.Join(" ", results);
@@ -167,7 +180,7 @@ public sealed class NotificationService : BackgroundService
             await send().ConfigureAwait(false);
             return "ok";
         }
-        catch (Exception ex) when (ex is HttpRequestException or SmtpException or InvalidOperationException or TaskCanceledException or ArgumentException or FormatException)
+        catch (Exception ex) when (ex is HttpRequestException or SmtpException or InvalidOperationException or TaskCanceledException or ArgumentException or FormatException or IOException or System.Net.Sockets.SocketException or System.Security.Authentication.AuthenticationException)
         {
             _logger.LogWarning("Bildirim hatası: {Message}", ex.Message);
             var m = ex.Message.Replace('\n', ' ');
@@ -204,12 +217,24 @@ public sealed class NotificationService : BackgroundService
         }
     }
 
-    private static async Task SendEmailAsync(EmailSettings e, Alert a, string text, CancellationToken ct)
+    private static async Task SendEmailAsync(EmailSettings e, Alert a, string text, string? panelUrl, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(e.Host) || string.IsNullOrWhiteSpace(e.From) || string.IsNullOrWhiteSpace(e.To))
             throw new InvalidOperationException("SMTP sunucusu, gönderen ve alıcı adresleri gerekli.");
-        using var msg = new MailMessage { From = new MailAddress(e.From.Trim()), Subject = $"[Xenon Analyzer] {a.RuleName}", Body = text };
-        foreach (var to in e.To.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) msg.To.Add(to);
+        var to = e.To.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (to.Length == 0) throw new InvalidOperationException("En az bir alıcı adresi gerekli.");
+        var subject = EmailFormat.Subject(a);
+        var html = EmailFormat.Html(a, panelUrl);
+
+        if (e.Ssl)
+        {
+            await ImplicitTlsSmtp.SendAsync(e.Host.Trim(), e.Port, e.Username, e.Password, e.From.Trim(), to, subject, text, html, ct).ConfigureAwait(false);
+            return;
+        }
+
+        using var msg = new MailMessage { From = new MailAddress(e.From.Trim()), Subject = subject, Body = text, SubjectEncoding = System.Text.Encoding.UTF8, BodyEncoding = System.Text.Encoding.UTF8 };
+        msg.AlternateViews.Add(AlternateView.CreateAlternateViewFromString(html, System.Text.Encoding.UTF8, "text/html"));
+        foreach (var t in to) msg.To.Add(t);
 #pragma warning disable SYSLIB0014 // SmtpClient: basit STARTTLS gönderimi için yeterli
         using var smtp = new SmtpClient(e.Host.Trim(), e.Port) { EnableSsl = e.UseTls, Timeout = 20_000 };
 #pragma warning restore SYSLIB0014

@@ -203,7 +203,11 @@ public sealed class MonitoringService : BackgroundService
             st.LastError = null;
             var wasDown = st.ConsecutiveFailures >= 3;
             st.ConsecutiveFailures = 0;
-            if (wasDown) _logger.LogInformation("{Device} yeniden erişilebilir.", d.Name);
+            if (wasDown)
+            {
+                _logger.LogInformation("{Device} yeniden erişilebilir.", d.Name);
+                _alerts.RaiseExternal("fg-reachable", $"{d.Id}", $"{d.Name} ({d.Host}) FortiGate'ine API ile yeniden ulaşılıyor.", device: d.Name);
+            }
 
             await _metrics.WriteAsync(d.Id, now, values, ct).ConfigureAwait(false);
             await SaveSnapshotsAsync(d.Id, st, now, ct).ConfigureAwait(false);
@@ -375,6 +379,8 @@ public sealed class MonitoringService : BackgroundService
             _lastUp[(d.Id, "if:" + i.Name)] = i.Link.Value;
             if (had && wasUp && !i.Link.Value)
                 _alerts.RaiseExternal("fg-wan-down", $"{d.Id}:{i.Name}", $"{d.Name}: WAN arayüzü {i.Name}{(i.Alias is null ? "" : $" ({i.Alias})")} bağlantısı koptu.", device: d.Name);
+            else if (had && !wasUp && i.Link.Value)
+                _alerts.RaiseExternal("fg-wan-up", $"{d.Id}:{i.Name}", $"{d.Name}: WAN arayüzü {i.Name}{(i.Alias is null ? "" : $" ({i.Alias})")} bağlantısı geri geldi.", device: d.Name);
         }
         foreach (var i in st.Interfaces.Where(i => i.Link is not null)) _lastUp[(d.Id, "if:" + i.Name)] = i.Link!.Value;
         foreach (var m in st.Sdwan)
@@ -385,6 +391,8 @@ public sealed class MonitoringService : BackgroundService
             _lastUp[key] = up;
             if (had && wasUp && !up)
                 _alerts.RaiseExternal("fg-wan-down", $"{d.Id}:{m.Member}", $"{d.Name}: SD-WAN üyesi {m.Member} '{m.Sla}' sağlık kontrolünde DOWN.", device: d.Name);
+            else if (had && !wasUp && up)
+                _alerts.RaiseExternal("fg-wan-up", $"{d.Id}:{m.Member}", $"{d.Name}: SD-WAN üyesi {m.Member} '{m.Sla}' sağlık kontrolünde tekrar UP.", device: d.Name);
         }
 
         // VPN: daha önce açık olan statik tünel kapandıysa
@@ -395,6 +403,8 @@ public sealed class MonitoringService : BackgroundService
             _lastUp[key] = t.Up;
             if (had && wasUp && !t.Up)
                 _alerts.RaiseExternal("fg-vpn-down", $"{d.Id}:{t.Name}", $"{d.Name}: IPsec tüneli {t.Name} ({t.RemoteGateway}) düştü.", device: d.Name);
+            else if (had && !wasUp && t.Up)
+                _alerts.RaiseExternal("fg-vpn-up", $"{d.Id}:{t.Name}", $"{d.Name}: IPsec tüneli {t.Name} ({t.RemoteGateway}) yeniden açıldı.", device: d.Name);
         }
 
         // HA: mod + üyeler + roller imzası değişirse
