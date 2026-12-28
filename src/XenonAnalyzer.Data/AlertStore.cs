@@ -22,12 +22,12 @@ public sealed class AlertStore
     {
         await using var conn = await _db.OpenAsync(ct).ConfigureAwait(false);
         await Database.ExecAsync(conn, """
-            INSERT INTO alerts (ts, rule_id, rule_name, level, key, count, first_seen, last_seen, country, message)
-            VALUES (@ts, @rid, @rn, @lv, @k, @c, @fs, @ls, @co, @m);
+            INSERT INTO alerts (ts, rule_id, rule_name, level, key, count, first_seen, last_seen, country, message, mitre, incident_id)
+            VALUES (@ts, @rid, @rn, @lv, @k, @c, @fs, @ls, @co, @m, @mi, @inc);
             """, ct, null,
             ("@ts", a.Ts.ToUnixTimeMilliseconds()), ("@rid", a.RuleId), ("@rn", a.RuleName), ("@lv", (int)a.Level),
             ("@k", a.Key), ("@c", a.Count), ("@fs", a.FirstSeen.ToUnixTimeMilliseconds()), ("@ls", a.LastSeen.ToUnixTimeMilliseconds()),
-            ("@co", a.Country), ("@m", a.Message)).ConfigureAwait(false);
+            ("@co", a.Country), ("@m", a.Message), ("@mi", a.Mitre), ("@inc", a.IncidentId)).ConfigureAwait(false);
         return Convert.ToInt64(await Database.ScalarAsync(conn, "SELECT last_insert_rowid();", ct).ConfigureAwait(false));
     }
 
@@ -47,19 +47,45 @@ public sealed class AlertStore
     }
 
     public sealed record AlertRow(long Id, DateTimeOffset Ts, string RuleId, string RuleName, AlertLevel Level, string? Key, int Count,
-        DateTimeOffset? FirstSeen, DateTimeOffset? LastSeen, string? Country, string Message, bool Acknowledged, string? AckBy, string? NotifyResult);
+        DateTimeOffset? FirstSeen, DateTimeOffset? LastSeen, string? Country, string Message, bool Acknowledged, string? AckBy, string? NotifyResult,
+        string? Mitre = null, long? IncidentId = null);
 
-    public async Task<(IReadOnlyList<AlertRow> Rows, long Unacknowledged)> ListAsync(int limit, bool onlyOpen, CancellationToken ct)
+    /// <summary>Alarm listesi filtresi.</summary>
+    public sealed class AlertFilter
+    {
+        public bool OnlyOpen { get; init; }
+        public long? IncidentId { get; init; }
+        public string? Mitre { get; init; }
+        public string? RuleId { get; init; }
+        public DateTimeOffset? From { get; init; }
+        public IReadOnlyList<long>? Ids { get; init; }
+    }
+
+    public Task<(IReadOnlyList<AlertRow> Rows, long Unacknowledged)> ListAsync(int limit, bool onlyOpen, CancellationToken ct)
+        => ListAsync(limit, new AlertFilter { OnlyOpen = onlyOpen }, ct);
+
+    public async Task<(IReadOnlyList<AlertRow> Rows, long Unacknowledged)> ListAsync(int limit, AlertFilter f, CancellationToken ct)
     {
         await using var conn = await _db.OpenAsync(ct).ConfigureAwait(false);
         var open = Convert.ToInt64(await Database.ScalarAsync(conn, "SELECT COUNT(*) FROM alerts WHERE acknowledged = 0;", ct).ConfigureAwait(false));
 
         await using var cmd = conn.CreateCommand();
+        var where = new List<string>();
+        if (f.OnlyOpen) where.Add("acknowledged = 0");
+        if (f.IncidentId is { } inc) { where.Add("incident_id = @inc"); Database.AddParam(cmd, "@inc", inc); }
+        if (!string.IsNullOrWhiteSpace(f.Mitre)) { where.Add("(',' || mitre || ',') LIKE @mi"); Database.AddParam(cmd, "@mi", "%," + f.Mitre.Trim() + ",%"); }
+        if (!string.IsNullOrWhiteSpace(f.RuleId)) { where.Add("rule_id = @rid"); Database.AddParam(cmd, "@rid", f.RuleId); }
+        if (f.From is { } from) { where.Add("ts >= @from"); Database.AddParam(cmd, "@from", from.ToUnixTimeMilliseconds()); }
+        if (f.Ids is { Count: > 0 } ids)
+        {
+            var names = ids.Take(500).Select((id, i) => { Database.AddParam(cmd, "@id" + i, id); return "@id" + i; });
+            where.Add($"id IN ({string.Join(",", names)})");
+        }
         cmd.CommandText = $"""
-            SELECT id, ts, rule_id, rule_name, level, key, count, first_seen, last_seen, country, message, acknowledged, ack_by, notify_result
-            FROM alerts {(onlyOpen ? "WHERE acknowledged = 0" : "")} ORDER BY id DESC LIMIT @l;
+            SELECT id, ts, rule_id, rule_name, level, key, count, first_seen, last_seen, country, message, acknowledged, ack_by, notify_result, mitre, incident_id
+            FROM alerts {(where.Count == 0 ? "" : "WHERE " + string.Join(" AND ", where))} ORDER BY id DESC LIMIT @l;
             """;
-        Database.AddParam(cmd, "@l", Math.Clamp(limit, 1, 1000));
+        Database.AddParam(cmd, "@l", Math.Clamp(limit, 1, 5000));
         var list = new List<AlertRow>();
         await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await r.ReadAsync(ct).ConfigureAwait(false))
@@ -67,9 +93,47 @@ public sealed class AlertStore
             DateTimeOffset? T(int i) => r.IsDBNull(i) ? null : DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(i));
             string? S(int i) => r.IsDBNull(i) ? null : r.GetString(i);
             list.Add(new AlertRow(r.GetInt64(0), DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(1)), r.GetString(2), r.GetString(3),
-                (AlertLevel)r.GetInt32(4), S(5), r.GetInt32(6), T(7), T(8), S(9), r.GetString(10), r.GetInt64(11) != 0, S(12), S(13)));
+                (AlertLevel)r.GetInt32(4), S(5), r.GetInt32(6), T(7), T(8), S(9), r.GetString(10), r.GetInt64(11) != 0, S(12), S(13),
+                S(14), r.IsDBNull(15) ? null : r.GetInt64(15)));
         }
         return (list, open);
+    }
+
+    public async Task<AlertRow?> GetAsync(long id, CancellationToken ct)
+    {
+        var (rows, _) = await ListAsync(1, new AlertFilter { Ids = [id] }, ct).ConfigureAwait(false);
+        return rows.Count == 0 ? null : rows[0];
+    }
+
+    /// <summary>Alarmları bir vakaya bağlar (null: bağlantıyı kaldırır).</summary>
+    public async Task<int> SetIncidentAsync(IEnumerable<long> alertIds, long? incidentId, CancellationToken ct)
+    {
+        await using var conn = await _db.OpenAsync(ct).ConfigureAwait(false);
+        var n = 0;
+        foreach (var id in alertIds.Distinct().Take(1000))
+            n += await Database.ExecAsync(conn, "UPDATE alerts SET incident_id = @inc WHERE id = @id;", ct, null, ("@inc", incidentId), ("@id", id)).ConfigureAwait(false);
+        return n;
+    }
+
+    /// <summary>MITRE teknik kimliği → (alarm sayısı, son görülme) — belirtilen tarihten itibaren.</summary>
+    public async Task<Dictionary<string, (int Count, DateTimeOffset Last)>> MitreCountsAsync(DateTimeOffset from, CancellationToken ct)
+    {
+        await using var conn = await _db.OpenAsync(ct).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT mitre, COUNT(*), MAX(ts) FROM alerts WHERE ts >= @f AND mitre IS NOT NULL GROUP BY mitre;";
+        Database.AddParam(cmd, "@f", from.ToUnixTimeMilliseconds());
+        var d = new Dictionary<string, (int, DateTimeOffset)>(StringComparer.OrdinalIgnoreCase);
+        await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await r.ReadAsync(ct).ConfigureAwait(false))
+        {
+            var c = r.GetInt32(1);
+            var last = DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(2));
+            foreach (var t in Mitre.Split(r.GetString(0)))
+            {
+                d[t] = d.TryGetValue(t, out var cur) ? (cur.Item1 + c, cur.Item2 > last ? cur.Item2 : last) : (c, last);
+            }
+        }
+        return d;
     }
 
     public async Task PurgeAsync(DateTimeOffset before, CancellationToken ct)

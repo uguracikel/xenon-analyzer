@@ -57,7 +57,13 @@ public sealed class LogGenerator
         ("free-miner-pool.example", "Crypto Mining", "blocked"),
         ("drive.google.com", "File Sharing and Storage", "passthrough"),
         ("web.whatsapp.com", "Instant Messaging", "passthrough"),
+        ("chatgpt.com", "Artificial Intelligence Technology", "passthrough"),
+        ("claude.ai", "Artificial Intelligence Technology", "passthrough"),
+        ("wetransfer.com", "File Sharing and Storage", "passthrough"),
+        ("net.anydesk.com", "Remote Access", "passthrough"),
     ];
+
+    private static readonly string[] Os = ["Windows 11", "Windows 10", "Android", "macOS", "Linux"];
 
     private static readonly string[] LanUsers = ["ugur", "nedim", "kemal", "muhasebe1", "ihracat2", ""];
     private static readonly string[] VpnUsers = ["uguracikel", "nedim", "ugur"];
@@ -102,6 +108,9 @@ public sealed class LogGenerator
         sb.Append($" service=\"HTTPS\" trandisp=\"snat\" transip=84.44.76.118 transport={_rnd.Next(1024, 65535)}");
         sb.Append($" appcat=\"unscanned\" duration={_rnd.Next(1, 600)} sentbyte={_rnd.Next(500, 200_000)} rcvdbyte={_rnd.Next(1_000, 5_000_000)} sentpkt={_rnd.Next(5, 500)} rcvdpkt={_rnd.Next(5, 5000)}");
         sb.Append($" hostname=\"{host}\"");
+        // FortiGate cihaz tanıma alanları (IP'ye bağlı sabit değerler: envanter testi için)
+        var last = int.Parse(src[(src.LastIndexOf('.') + 1)..], System.Globalization.CultureInfo.InvariantCulture);
+        sb.Append($" srcmac=\"00:50:56:a1:{last / 256:x2}:{last % 256:x2}\" srcname=\"PC-{last:000}\" osname=\"{Os[last % Os.Length]}\" srchwvendor=\"{(last % 2 == 0 ? "Dell" : "HP")}\"");
         var user = Pick(LanUsers);
         if (user.Length > 0) sb.Append($" user=\"{user}\"");
         return sb.ToString();

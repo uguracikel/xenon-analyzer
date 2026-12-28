@@ -7,6 +7,13 @@ import { Status } from './pages/Status';
 import { Alerts } from './pages/Alerts';
 import { Devices } from './pages/Devices';
 import { Traffic } from './pages/Traffic';
+import { Incidents } from './pages/Incidents';
+import { MitreMatrix } from './pages/Mitre';
+import { ThreatIntel } from './pages/ThreatIntel';
+import { ShadowIt } from './pages/ShadowIt';
+import { Assets } from './pages/Assets';
+import { Playbooks } from './pages/Playbooks';
+import { Reports } from './pages/Reports';
 import { FgOverview } from './pages/monitoring/Overview';
 import { CpuRam } from './pages/monitoring/CpuRam';
 import { WanLan } from './pages/monitoring/WanLan';
@@ -17,7 +24,8 @@ import { Loading } from './components/all';
 import { useApi } from './hooks';
 
 export type Page = 'dashboard' | 'alerts' | 'attacks' | 'logins' | 'scans' | 'vpn' | 'web' | 'explorer' | 'ip' | 'devices' | 'status'
-  | 'fg' | 'cpuram' | 'wanlan' | 'monvpn' | 'sessions' | 'security' | 'traffic' | 'report';
+  | 'fg' | 'cpuram' | 'wanlan' | 'monvpn' | 'sessions' | 'security' | 'traffic' | 'report'
+  | 'incidents' | 'mitre' | 'intel' | 'shadow' | 'assets' | 'playbooks' | 'reports';
 export type NavParams = Record<string, string | undefined>;
 export type Nav = (page: Page, params?: Record<string, string | number | undefined>) => void;
 
@@ -33,6 +41,13 @@ const MENU: { page: Page; label: string; icon: string; section?: string }[] = [
   { page: 'explorer', label: 'Syslog', icon: '☰' },
   { page: 'alerts', label: 'FortiGate Alerts', icon: '🔔' },
   { page: 'report', label: 'Device Reports', icon: '🖨' },
+  { page: 'incidents', label: 'Vakalar', icon: '🗂', section: 'SOC' },
+  { page: 'intel', label: 'Tehdit İstihbaratı', icon: '☣' },
+  { page: 'mitre', label: 'MITRE ATT&CK', icon: '▦' },
+  { page: 'shadow', label: 'Shadow IT / Yapay Zekâ', icon: '🤖' },
+  { page: 'assets', label: 'Varlık Envanteri', icon: '💻' },
+  { page: 'playbooks', label: 'Otomasyon', icon: '⚡' },
+  { page: 'reports', label: 'Raporlar', icon: '📄' },
   { page: 'dashboard', label: 'Güvenlik Özeti', icon: '◎', section: 'Log Analizi' },
   { page: 'attacks', label: 'Saldırılar (IPS)', icon: '⚔' },
   { page: 'logins', label: 'Giriş Denemeleri', icon: '🔑' },
@@ -154,6 +169,7 @@ export function App() {
     Object.entries(params ?? {}).forEach(([k, v]) => v !== undefined && v !== '' && q.set(k, String(v)));
     window.location.hash = `/${page}${q.toString() ? '?' + q.toString() : ''}`;
   }, []);
+  const navAny = useCallback((p: string, params?: Record<string, string>) => nav(p as Page, params), [nav]);
 
   const alertsInfo = useApi<{ unacknowledged: number }>(me ? '/api/alerts?limit=1&open=true' : null, 20_000);
   const openAlerts = alertsInfo.data?.unacknowledged ?? 0;
@@ -176,7 +192,14 @@ export function App() {
     : route.page === 'traffic' ? <Traffic />
     : route.page === 'report' ? <DeviceReport />
     : route.page === 'status' ? <Status />
-    : route.page === 'alerts' ? <Alerts me={me} />
+    : route.page === 'alerts' ? <Alerts me={me} params={route.params as Record<string, string>} nav={navAny} />
+    : route.page === 'incidents' ? <Incidents params={route.params as Record<string, string>} nav={navAny} />
+    : route.page === 'mitre' ? <MitreMatrix nav={navAny} />
+    : route.page === 'intel' ? <ThreatIntel isAdmin={me.role === 'admin'} nav={navAny} />
+    : route.page === 'shadow' ? <ShadowIt nav={navAny} />
+    : route.page === 'assets' ? <Assets nav={navAny} />
+    : route.page === 'playbooks' ? <Playbooks isAdmin={me.role === 'admin'} />
+    : route.page === 'reports' ? <Reports isAdmin={me.role === 'admin'} />
     : route.page === 'devices' ? <Devices />
     : route.page === 'ip' ? <Events config={ipConfig} params={route.params} nav={nav} />
     : <Events config={CONFIGS[route.page]!} params={route.params} nav={nav} />;

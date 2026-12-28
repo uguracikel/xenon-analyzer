@@ -45,6 +45,7 @@ export const KIND_LABELS: Record<string, string> = {
   VirusDetected: 'Virüs',
   WebBlocked: 'Web engellendi',
   LocalDenied: 'Engellenen bağlantı',
+  IocMatch: 'Tehdit listesi eşleşmesi',
 };
 
 export const CATEGORY_LABELS: Record<string, string> = {

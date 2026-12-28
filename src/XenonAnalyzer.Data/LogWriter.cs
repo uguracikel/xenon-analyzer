@@ -117,6 +117,9 @@ public sealed class LogWriter : ILogSink, IParseErrorSink, IAsyncDisposable
         e.RemIp, e.TunnelType, e.TunnelId, e.Status, e.Reason,
         SerializeExtraFields(e),
         e.SrcName,
+        e.Svc,
+        e.SvcCat,
+        e.Ioc,
     ];
 
     /// <summary>

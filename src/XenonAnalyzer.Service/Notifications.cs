@@ -203,6 +203,50 @@ public sealed class NotificationService : BackgroundService
         catch (Exception ex) when (ex is TimeZoneNotFoundException or InvalidTimeZoneException) { return TimeZoneInfo.Local; }
     }
 
+    /// <summary>Otomasyon: tek kanal gönderimleri (sonuç özeti döner, hata fırlatmaz).</summary>
+    public Task<string> EmailToAsync(NotificationSettings s, string? to, Alert a, CancellationToken ct)
+    {
+        var e = Clone(s.Email);
+        if (!string.IsNullOrWhiteSpace(to)) e.To = to;
+        return TryAsync(() => SendEmailAsync(e, a, Format(a, s.PanelUrl), s.PanelUrl, ct));
+    }
+
+    public Task<string> TelegramAsync(NotificationSettings s, Alert a, CancellationToken ct)
+        => TryAsync(() => SendTelegramAsync(s.Telegram, Format(a, s.PanelUrl), ct));
+
+    public Task<string> WebhookToAsync(string url, Alert a, string? panelUrl, CancellationToken ct)
+        => TryAsync(() => SendWebhookAsync(new WebhookSettings { Enabled = true, Url = url }, a, Format(a, panelUrl), ct));
+
+    /// <summary>Ekli e-posta (raporlar). Hata durumunda istisna fırlatır.</summary>
+    public static async Task SendEmailWithAttachmentsAsync(EmailSettings e, string to, string subject, string text, string html,
+        IReadOnlyList<string> attachments, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(e.Host) || string.IsNullOrWhiteSpace(e.From))
+            throw new InvalidOperationException("E-posta ayarları eksik: FortiGate Alerts → Bildirimler bölümünden SMTP sunucusunu ve gönderen adresini girin.");
+        var rcpt = to.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (rcpt.Length == 0) throw new InvalidOperationException("Alıcı adresi yok.");
+        if (e.Ssl)
+        {
+            await ImplicitTlsSmtp.SendAsync(e.Host.Trim(), e.Port, e.Username, e.Password, e.From.Trim(), rcpt, subject, text, html, ct, attachments).ConfigureAwait(false);
+            return;
+        }
+        using var msg = new MailMessage { From = new MailAddress(e.From.Trim()), Subject = subject, Body = text, SubjectEncoding = System.Text.Encoding.UTF8, BodyEncoding = System.Text.Encoding.UTF8 };
+        msg.AlternateViews.Add(AlternateView.CreateAlternateViewFromString(html, System.Text.Encoding.UTF8, "text/html"));
+        foreach (var t in rcpt) msg.To.Add(t);
+        foreach (var path in attachments) msg.Attachments.Add(new Attachment(path));
+#pragma warning disable SYSLIB0014
+        using var smtp = new SmtpClient(e.Host.Trim(), e.Port) { EnableSsl = e.UseTls, Timeout = 60_000 };
+#pragma warning restore SYSLIB0014
+        if (!string.IsNullOrEmpty(e.Username)) smtp.Credentials = new NetworkCredential(e.Username, e.Password);
+        await smtp.SendMailAsync(msg, ct).ConfigureAwait(false);
+    }
+
+    private static EmailSettings Clone(EmailSettings e) => new()
+    {
+        Enabled = e.Enabled, Host = e.Host, Port = e.Port, UseTls = e.UseTls, Ssl = e.Ssl, Username = e.Username, Password = e.Password,
+        From = e.From, To = e.To, MinLevel = e.MinLevel, Rules = e.Rules,
+    };
+
     private async Task SendTelegramAsync(TelegramSettings t, string text, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(t.BotToken) || string.IsNullOrWhiteSpace(t.ChatId))
@@ -266,12 +310,15 @@ public sealed class AlertHostedService : BackgroundService
     private readonly AlertEngine _engine;
     private readonly AlertStore _store;
     private readonly NotificationService _notify;
+    private readonly XenonAnalyzer.Service.Soc.PlaybookService _playbooks;
     private readonly XenonAnalyzer.Core.Ingest.IngestStats _stats;
     private readonly ILogger<AlertHostedService> _logger;
     private readonly Channel<Alert> _pending = Channel.CreateBounded<Alert>(new BoundedChannelOptions(5000) { FullMode = BoundedChannelFullMode.DropOldest });
 
-    public AlertHostedService(AlertEngine engine, AlertStore store, NotificationService notify, XenonAnalyzer.Core.Ingest.IngestStats stats, ILogger<AlertHostedService> logger)
+    public AlertHostedService(AlertEngine engine, AlertStore store, NotificationService notify, XenonAnalyzer.Service.Soc.PlaybookService playbooks,
+        XenonAnalyzer.Core.Ingest.IngestStats stats, ILogger<AlertHostedService> logger)
     {
+        _playbooks = playbooks;
         _engine = engine;
         _store = store;
         _notify = notify;
@@ -298,9 +345,11 @@ public sealed class AlertHostedService : BackgroundService
         {
             try
             {
+                a.Mitre ??= _engine.Rules.FirstOrDefault(r => r.Id == a.RuleId)?.Mitre is { Length: > 0 } m ? m : Mitre.ForRule(a.RuleId);
                 a.Id = await _store.InsertAsync(a, stoppingToken).ConfigureAwait(false);
                 _logger.LogWarning("ALARM [{Level}] {Rule}: {Message}", a.Level, a.RuleName, a.Message);
                 _notify.Enqueue(a);
+                _playbooks.Enqueue(a);
             }
             catch (OperationCanceledException) { break; }
             catch (Exception ex)

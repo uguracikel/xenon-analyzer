@@ -66,6 +66,31 @@ builder.Services.AddSingleton<ILogObserver>(sp => sp.GetRequiredService<LiveFeed
 // Alarm motoru ve bildirimler
 builder.Services.AddHttpClient("notify", c => c.Timeout = TimeSpan.FromSeconds(20));
 builder.Services.AddSingleton<AlertStore>();
+
+// SOC: tehdit istihbaratı, servis sınıflandırma, varlıklar, anomali, vakalar, otomasyon, raporlar, yapay zekâ
+builder.Services.AddHttpClient("intel", c => { c.Timeout = TimeSpan.FromSeconds(90); c.DefaultRequestHeaders.UserAgent.ParseAdd("XenonAnalyzer/1.0"); });
+builder.Services.AddHttpClient("ai", c => c.Timeout = TimeSpan.FromSeconds(90));
+builder.Services.AddSingleton<XenonAnalyzer.Core.Intel.ThreatIntelMatcher>();
+builder.Services.AddSingleton<ILogEnricher>(sp => sp.GetRequiredService<XenonAnalyzer.Core.Intel.ThreatIntelMatcher>());
+builder.Services.AddSingleton<ILogEnricher, XenonAnalyzer.Core.Intel.ServiceClassifier>();
+builder.Services.AddSingleton<XenonAnalyzer.Service.Soc.AssetTracker>();
+builder.Services.AddSingleton<ILogObserver>(sp => sp.GetRequiredService<XenonAnalyzer.Service.Soc.AssetTracker>());
+builder.Services.AddSingleton<IncidentStore>();
+builder.Services.AddSingleton<AssetStore>();
+builder.Services.AddSingleton<TrafficHourlyStore>();
+builder.Services.AddSingleton<SocQuery>();
+builder.Services.AddSingleton<ReportFileStore>();
+builder.Services.AddSingleton<PlaybookRunStore>();
+builder.Services.AddSingleton<XenonAnalyzer.Service.Soc.AiAssistant>();
+builder.Services.AddSingleton<XenonAnalyzer.Service.Soc.ThreatIntelService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<XenonAnalyzer.Service.Soc.ThreatIntelService>());
+builder.Services.AddSingleton<XenonAnalyzer.Service.Soc.SocBackgroundService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<XenonAnalyzer.Service.Soc.SocBackgroundService>());
+builder.Services.AddSingleton<XenonAnalyzer.Service.Soc.PlaybookService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<XenonAnalyzer.Service.Soc.PlaybookService>());
+builder.Services.AddSingleton<XenonAnalyzer.Service.Reports.ReportBuilder>();
+builder.Services.AddSingleton<XenonAnalyzer.Service.Reports.ReportService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<XenonAnalyzer.Service.Reports.ReportService>());
 builder.Services.AddSingleton(_ => new XenonAnalyzer.Core.Alerts.AlertEngine());
 builder.Services.AddSingleton<ILogObserver>(sp => sp.GetRequiredService<XenonAnalyzer.Core.Alerts.AlertEngine>());
 builder.Services.AddSingleton<NotificationSettingsStore>();
@@ -115,6 +140,10 @@ builder.Services.AddRateLimiter(o =>
     o.AddPolicy("login", http => RateLimitPartition.GetFixedWindowLimiter(
         http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    // Ağır işlemler (rapor, yapay zekâ, liste güncelleme): kısa sürede çok istek gelirse sıraya al
+    o.AddPolicy("heavy", http => RateLimitPartition.GetFixedWindowLimiter(
+        http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 40, Window = TimeSpan.FromMinutes(1), QueueLimit = 10, QueueProcessingOrder = QueueProcessingOrder.OldestFirst }));
 });
 
 builder.Services.ConfigureHttpJsonOptions(o =>
@@ -158,6 +187,7 @@ app.UseDefaultFiles();
 app.UseStaticFiles();
 
 Api.Map(app);
+SocApi.Map(app);
 app.MapFallbackToFile("index.html");
 
 app.Logger.LogInformation("Xenon Analyzer başladı. Panel: https://{Host}:{Port}", Dns.GetHostName(), appOptions.Web.HttpsPort);

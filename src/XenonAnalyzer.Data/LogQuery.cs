@@ -46,6 +46,9 @@ public sealed class LogRow
     public string? User { get; init; }
     public string? SrcName { get; init; }
     public string? App { get; init; }
+    public string? Svc { get; init; }
+    public string? SvcCat { get; init; }
+    public string? Ioc { get; init; }
     public string? Service { get; init; }
     public string? Attack { get; init; }
     public string? Severity { get; init; }
@@ -65,7 +68,7 @@ public sealed class LogRow
     {
         Id = Id, Ts = Ts, Device = Device, Category = Category, EventKind = EventKind, DevName = DevName, Type = Type,
         Subtype = Subtype, Level = Level, Action = Action, SrcIp = SrcIp, SrcPort = SrcPort, SrcCountry = SrcCountry,
-        DstIp = DstIp, DstPort = DstPort, User = User, SrcName = SrcName, App = App, Service = Service, Attack = Attack, Severity = Severity, Virus = Virus,
+        DstIp = DstIp, DstPort = DstPort, User = User, SrcName = SrcName, App = App, Svc = Svc, SvcCat = SvcCat, Ioc = Ioc, Service = Service, Attack = Attack, Severity = Severity, Virus = Virus,
         Hostname = Hostname, CatDesc = CatDesc, Msg = Msg, LogDesc = LogDesc, RemIp = RemIp, Status = Status, Reason = Reason,
         SentByte = SentByte, RcvdByte = RcvdByte, Fields = fields,
     };
@@ -95,6 +98,12 @@ public sealed class LogFilter
     /// <summary>msg, logdesc, attack, virus, hostname, url, usr alanlarında serbest metin araması.</summary>
     public string? Text { get; set; }
 
+    /// <summary>Yalnızca tehdit istihbaratı eşleşmeli kayıtlar.</summary>
+    public bool OnlyIoc { get; set; }
+
+    /// <summary>Yalnızca tanınan Shadow IT / yapay zekâ servisi kayıtları.</summary>
+    public bool OnlyShadow { get; set; }
+
     public int Page { get; set; } = 1;
     public int PageSize { get; set; } = 100;
     public bool IncludeFields { get; set; }
@@ -116,6 +125,7 @@ public sealed class LogQuery
         ["severity"] = "severity", ["device"] = "device", ["devname"] = "devname", ["remip"] = "remip",
         ["srcname"] = "srcname", ["appcat"] = "appcat", ["srcintf"] = "srcintf", ["dstintf"] = "dstintf",
         ["policyid"] = "policyid", ["subtype"] = "subtype", ["level"] = "level",
+        ["svc"] = "svc", ["svccat"] = "svccat", ["ioc"] = "ioc", ["tunnelid"] = "tunnelid", ["tunneltype"] = "tunneltype",
         // Kullanıcı adı yoksa bilgisayar adı (kimlik doğrulamasız ağlar için)
         ["who"] = "COALESCE(NULLIF(usr, ''), srcname)",
     };
@@ -230,7 +240,7 @@ public sealed class LogQuery
         cmd.CommandText = $"""
             SELECT id, ts, device, category, event_kind, devname, type, subtype, level, action,
                    srcip, srcport, srccountry, dstip, dstport, usr, service, attack, severity, virus,
-                   hostname, catdesc, msg, logdesc, remip, status, reason, sentbyte, rcvdbyte, srcname, app
+                   hostname, catdesc, msg, logdesc, remip, status, reason, sentbyte, rcvdbyte, srcname, app, svc, svccat, ioc
             FROM logs {where}
             ORDER BY ts DESC, id DESC
             LIMIT @limit OFFSET @offset;
@@ -254,7 +264,7 @@ public sealed class LogQuery
                 User = S(r, 15), Service = S(r, 16), Attack = S(r, 17), Severity = S(r, 18), Virus = S(r, 19),
                 Hostname = S(r, 20), CatDesc = S(r, 21), Msg = S(r, 22), LogDesc = S(r, 23), RemIp = S(r, 24),
                 Status = S(r, 25), Reason = S(r, 26), SentByte = L(r, 27), RcvdByte = L(r, 28),
-                SrcName = S(r, 29), App = S(r, 30),
+                SrcName = S(r, 29), App = S(r, 30), Svc = S(r, 31), SvcCat = S(r, 32), Ioc = S(r, 33),
             });
         }
         await r.DisposeAsync().ConfigureAwait(false);
@@ -298,7 +308,7 @@ public sealed class LogQuery
         {
             var col = Schema.LogColumns[i];
             var key = col switch { "usr" => "user", "grp" => "group", _ => col };
-            if (col is "srcname") continue;
+            if (col is "srcname" or "svc" or "svccat" or "ioc") continue;
             if (excluded.Contains(key) && !r.IsDBNull(i))
             {
                 result[key] = Convert.ToString(r.GetValue(i), System.Globalization.CultureInfo.InvariantCulture)!;
@@ -369,6 +379,8 @@ public sealed class LogQuery
                 parts.Add($"(device IN ({list}) OR devname IN ({list}) OR devid IN ({list}))");
             }
         }
+        if (f.OnlyIoc) parts.Add("ioc IS NOT NULL");
+        if (f.OnlyShadow) parts.Add("svccat IS NOT NULL");
         if (!string.IsNullOrWhiteSpace(f.Field) && f.Value is not null)
         {
             if (!GroupableColumns.TryGetValue(f.Field, out var fcol)) throw new ArgumentException($"Filtrelenemeyen alan: {f.Field}");
@@ -386,7 +398,7 @@ public sealed class LogQuery
         return parts.Count == 0 ? "" : "WHERE " + string.Join(" AND ", parts);
     }
 
-    private static string EscapeLike(string s)
+    internal static string EscapeLike(string s)
     {
         var sb = new StringBuilder(s.Length);
         foreach (var c in s)

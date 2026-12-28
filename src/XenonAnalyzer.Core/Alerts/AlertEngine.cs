@@ -25,6 +25,17 @@ public enum AlertRuleType
 
     /// <summary>FortiGate durum değişikliği: bağlantı kesildi, WAN koptu, VPN düştü, HA değişti (izleme toplayıcısı tetikler).</summary>
     State,
+
+    /// <summary>Aynı kaynaktan (grup anahtarı) sırayla gerçekleşen adımlar: ör. 5 başarısız giriş → başarılı giriş.</summary>
+    Correlation,
+}
+
+/// <summary>Korelasyon kuralının bir adımı: bu olay türlerinden en az <see cref="Threshold"/> tane.</summary>
+public sealed class CorrelationStep
+{
+    public SecurityEventKind[] Kinds { get; set; } = [];
+    public int Threshold { get; set; } = 1;
+    public string? Label { get; set; }
 }
 
 /// <summary>Alarm kuralı. Kurallar JSON olarak saklanır ve panelden düzenlenir.</summary>
@@ -63,6 +74,12 @@ public sealed class AlertRule
 
     /// <summary>Metric/State kuralının izlediği ölçüm: cpu, mem, sessions, unreachable, wan, vpn, ha.</summary>
     public string? Metric { get; set; }
+
+    /// <summary>MITRE ATT&CK teknikleri (virgülle). Boşsa yerleşik eşleme kullanılır.</summary>
+    public string? Mitre { get; set; }
+
+    /// <summary>Korelasyon adımları (sırayla, <see cref="WindowMinutes"/> içinde, aynı grup anahtarıyla).</summary>
+    public CorrelationStep[]? Steps { get; set; }
 }
 
 /// <summary>Tetiklenmiş alarm.</summary>
@@ -80,6 +97,12 @@ public sealed class Alert
     public string Message { get; set; } = "";
     public string? Country { get; set; }
     public bool Acknowledged { get; set; }
+
+    /// <summary>MITRE ATT&CK teknik kimlikleri (virgülle), ör. "T1110,T1078".</summary>
+    public string? Mitre { get; set; }
+
+    /// <summary>Bağlı vaka (varsa).</summary>
+    public long? IncidentId { get; set; }
 
     [JsonIgnore]
     public SecurityEventKind Kind { get; set; }
@@ -99,6 +122,7 @@ public sealed class AlertEngine : ILogObserver
     private List<AlertRule> _rules = [];
     private readonly Dictionary<(string Rule, string Key), Window> _windows = new();
     private readonly Dictionary<(string Rule, string Key), DateTimeOffset> _lastFired = new();
+    private readonly Dictionary<(string Rule, string Key), CorrState> _corr = new();
 
     public AlertEngine(IEnumerable<AlertRule>? rules = null, Func<DateTimeOffset>? clock = null)
     {
@@ -138,6 +162,11 @@ public sealed class AlertEngine : ILogObserver
 
                 foreach (var rule in _rules)
                 {
+                    if (rule.Enabled && rule.Type == AlertRuleType.Correlation)
+                    {
+                        if (Correlate(rule, kind, e, now) is { } ca) (fired ??= []).Add(ca);
+                        continue;
+                    }
                     if (!rule.Enabled || rule.Type != AlertRuleType.EventThreshold) continue;
                     if (Array.IndexOf(rule.Kinds, kind) < 0) continue;
                     if (rule.Severities is { Length: > 0 } && (e.Severity is null || !rule.Severities.Contains(e.Severity, StringComparer.OrdinalIgnoreCase))) continue;
@@ -168,6 +197,73 @@ public sealed class AlertEngine : ILogObserver
         {
             foreach (var a in fired) AlertRaised?.Invoke(a);
         }
+    }
+
+    private sealed class CorrState
+    {
+        public int Step;
+        public int Count;
+        public DateTimeOffset Start;
+        public readonly int[] Done = new int[8];
+        public LogEntry? Last;
+    }
+
+    /// <summary>Korelasyon kuralı adımlarını ilerletir; son adım tamamlanınca alarm döndürür. Kilit içinde çağrılır.</summary>
+    private Alert? Correlate(AlertRule rule, SecurityEventKind kind, LogEntry e, DateTimeOffset now)
+    {
+        var steps = rule.Steps;
+        if (steps is null || steps.Length == 0 || steps.Length > 8) return null;
+        var key = GroupKey(rule.GroupBy, e);
+        if (key == "-") return null;
+        var wk = (rule.Id, key);
+        var window = TimeSpan.FromMinutes(Math.Max(1, rule.WindowMinutes));
+
+        if (_corr.TryGetValue(wk, out var st) && now - st.Start > window)
+        {
+            _corr.Remove(wk);
+            st = null;
+        }
+        if (st is null)
+        {
+            if (Array.IndexOf(steps[0].Kinds, kind) < 0) return null;
+            if (_corr.Count >= MaxKeysPerRule) return null; // bellek koruması
+            st = new CorrState { Start = now };
+            _corr[wk] = st;
+        }
+
+        var cur = steps[st.Step];
+        if (Array.IndexOf(cur.Kinds, kind) < 0)
+        {
+            // ilk adımın olayları tekrar gelirse pencere başlangıcı korunur; diğer olaylar yok sayılır
+            return null;
+        }
+        st.Count++;
+        st.Done[st.Step] = st.Count;
+        st.Last = e;
+        if (st.Count < Math.Max(1, cur.Threshold)) return null;
+        if (st.Step < steps.Length - 1)
+        {
+            st.Step++;
+            st.Count = 0;
+            return null;
+        }
+
+        _corr.Remove(wk);
+        if (_lastFired.TryGetValue(wk, out var last) && now - last < TimeSpan.FromMinutes(Math.Max(0, rule.CooldownMinutes))) return null;
+        _lastFired[wk] = now;
+        var trail = string.Join(" → ", steps.Select((s, i) => $"{st.Done[i]} × {s.Label ?? string.Join("/", s.Kinds)}"));
+        var minutes = Math.Max(1, (int)Math.Ceiling((now - st.Start).TotalMinutes));
+        var src = e.SrcIp ?? e.RemIp;
+        return new Alert
+        {
+            Ts = now, RuleId = rule.Id, RuleName = rule.Name, Level = rule.Level, Kind = kind,
+            Key = key == "*" ? null : key, Count = st.Done.Take(steps.Length).Sum(),
+            FirstSeen = st.Start, LastSeen = now, Country = e.SrcCountry,
+            Message = $"{rule.Name}: {trail} ({minutes} dk içinde)."
+                + (src is null ? "" : $" Kaynak: {src}{(e.SrcCountry is { } c ? $" ({c})" : "")}.")
+                + (e.User is null ? "" : $" Kullanıcı: {e.User}.")
+                + (e.DevName is null ? "" : $" Cihaz: {e.DevName}."),
+        };
     }
 
     /// <summary>Cihaz sessizlik kurallarını kontrol eder (zamanlayıcıdan çağrılır).</summary>
@@ -247,6 +343,11 @@ public sealed class AlertEngine : ILogObserver
             {
                 if (now - t > TimeSpan.FromDays(1)) _lastFired.Remove(k);
             }
+            var maxWindow = TimeSpan.FromMinutes(Math.Max(60, _rules.Where(r => r.Type == AlertRuleType.Correlation).Select(r => r.WindowMinutes).DefaultIfEmpty(60).Max()));
+            foreach (var (k, c) in _corr.ToList())
+            {
+                if (now - c.Start > maxWindow) _corr.Remove(k);
+            }
         }
     }
 
@@ -293,6 +394,7 @@ public sealed class AlertEngine : ILogObserver
             SecurityEventKind.VirusDetected => $"Virüs tespit edildi: {e.Virus ?? "?"}. Kullanıcı/IP: {e.User ?? e.SrcIp ?? "?"}. Aksiyon: {e.Action}.{dev}",
             SecurityEventKind.ConfigChanged => $"FortiGate yapılandırması değişti: {e.Msg ?? e.LogDesc}. Kullanıcı: {e.User ?? "?"}.{dev}",
             SecurityEventKind.LocalDenied => $"Tarama/engellenen bağlantı: {win}.{where} Port: {e.DstPort}.{dev}",
+            SecurityEventKind.IocMatch => $"Tehdit listesindeki adresle iletişim: {e.Ioc}. İç kaynak: {e.SrcIp ?? "?"}{(e.SrcName is { } n ? $" ({n})" : "")}{(e.User is { } u ? $", kullanıcı {u}" : "")}. Hedef: {e.Hostname ?? e.DstIp}:{e.DstPort}. Aksiyon: {e.Action}.{dev}",
             _ => $"{rule.Name}: {win}.{where}{dev}",
         };
     }
@@ -343,6 +445,82 @@ public sealed class AlertEngine : ILogObserver
         },
 
         // ---- FortiGate izleme (salt okunur REST API) ----
+        new()
+        {
+            Id = "ioc-hit", BuiltIn = true, Name = "Tehdit listesindeki adresle iletişim", Level = AlertLevel.Critical,
+            Description = "İç ağdaki bir cihaz, tehdit istihbaratı listelerinde (zararlı yazılım komuta sunucusu, botnet, oltalama) bulunan bir IP veya alan adıyla iletişim kurdu.",
+            Kinds = [SecurityEventKind.IocMatch], GroupBy = "srcip", Threshold = 1, WindowMinutes = 10, CooldownMinutes = 60,
+        },
+        new()
+        {
+            Id = "corr-admin-brute-success", BuiltIn = true, Name = "Kaba kuvvet sonrası başarılı yönetici girişi", Level = AlertLevel.Critical,
+            Description = "Korelasyon: aynı IP'den önce çok sayıda başarısız, ardından başarılı yönetici girişi. Parola ele geçirilmiş olabilir.",
+            Type = AlertRuleType.Correlation, GroupBy = "srcip", WindowMinutes = 30, CooldownMinutes = 60,
+            Steps = [
+                new() { Kinds = [SecurityEventKind.AdminLoginFailed], Threshold = 5, Label = "başarısız yönetici girişi" },
+                new() { Kinds = [SecurityEventKind.AdminLoginSucceeded], Threshold = 1, Label = "başarılı yönetici girişi" },
+            ],
+        },
+        new()
+        {
+            Id = "corr-vpn-brute-success", BuiltIn = true, Name = "Kaba kuvvet sonrası başarılı VPN girişi", Level = AlertLevel.Critical,
+            Description = "Korelasyon: aynı IP'den önce çok sayıda başarısız, ardından başarılı VPN girişi.",
+            Type = AlertRuleType.Correlation, GroupBy = "srcip", WindowMinutes = 30, CooldownMinutes = 60,
+            Steps = [
+                new() { Kinds = [SecurityEventKind.VpnLoginFailed], Threshold = 5, Label = "başarısız VPN girişi" },
+                new() { Kinds = [SecurityEventKind.VpnLoginSucceeded, SecurityEventKind.VpnTunnelUp], Threshold = 1, Label = "başarılı VPN girişi" },
+            ],
+        },
+        new()
+        {
+            Id = "corr-scan-exploit", BuiltIn = true, Name = "Tarama sonrası saldırı", Level = AlertLevel.Critical,
+            Description = "Korelasyon: aynı IP önce port taradı (engellenen bağlantılar), ardından IPS saldırı imzası tetikledi.",
+            Type = AlertRuleType.Correlation, GroupBy = "srcip", WindowMinutes = 60, CooldownMinutes = 120,
+            Steps = [
+                new() { Kinds = [SecurityEventKind.LocalDenied], Threshold = 20, Label = "engellenen bağlantı (tarama)" },
+                new() { Kinds = [SecurityEventKind.IpsAttack], Threshold = 1, Label = "IPS saldırısı" },
+            ],
+        },
+        new()
+        {
+            Id = "corr-virus-ioc", BuiltIn = true, Name = "Virüslü cihaz zararlı sunucuyla iletişimde", Level = AlertLevel.Critical,
+            Description = "Korelasyon: virüs tespit edilen iç cihaz, ardından tehdit listesindeki bir adresle iletişim kurdu (komuta sunucusu bağlantısı olabilir).",
+            Type = AlertRuleType.Correlation, GroupBy = "srcip", WindowMinutes = 240, CooldownMinutes = 240,
+            Steps = [
+                new() { Kinds = [SecurityEventKind.VirusDetected], Threshold = 1, Label = "virüs" },
+                new() { Kinds = [SecurityEventKind.IocMatch], Threshold = 1, Label = "zararlı adresle iletişim" },
+            ],
+        },
+        new()
+        {
+            Id = "new-asset", BuiltIn = true, Name = "Ağda yeni cihaz görüldü", Level = AlertLevel.Warning,
+            Description = "Varlık envanterinde daha önce görülmemiş bir cihaz (MAC adresi) ağda trafik oluşturdu. İlk 24 saat öğrenme süresidir, uyarı üretilmez.",
+            Type = AlertRuleType.State, Metric = "asset", CooldownMinutes = 0,
+        },
+        new()
+        {
+            Id = "anomaly-upload", BuiltIn = true, Name = "Olağandışı veri yükleme", Level = AlertLevel.Critical,
+            Description = "Bir cihaz son bir saatte, kendi olağan değerinin çok üzerinde veri dışarı gönderdi (veri sızdırma olabilir). Eşik: en az 'Eşik' MB ve olağan değerin 'Olay sayısı' katı.",
+            Type = AlertRuleType.State, Metric = "anomaly-upload", MetricThreshold = 500, Threshold = 10, CooldownMinutes = 180,
+        },
+        new()
+        {
+            Id = "anomaly-download", BuiltIn = true, Name = "Olağandışı veri indirme", Level = AlertLevel.Warning,
+            Description = "Bir cihaz son bir saatte, kendi olağan değerinin çok üzerinde veri indirdi. Eşik: en az 'Eşik' MB ve olağan değerin 'Olay sayısı' katı.",
+            Type = AlertRuleType.State, Metric = "anomaly-download", MetricThreshold = 5000, Threshold = 10, CooldownMinutes = 360,
+        },
+        new()
+        {
+            Id = "anomaly-sessions", BuiltIn = true, Name = "Olağandışı bağlantı sayısı", Level = AlertLevel.Warning,
+            Description = "Bir cihaz son bir saatte olağanın çok üzerinde bağlantı açtı (tarama yapan zararlı yazılım olabilir). Eşik: en az 'Eşik' oturum ve olağan değerin 'Olay sayısı' katı.",
+            Type = AlertRuleType.State, Metric = "anomaly-sessions", MetricThreshold = 20000, Threshold = 10, CooldownMinutes = 180,
+        },
+        new()
+        {
+            Id = "shadow-ai-upload", BuiltIn = true, Name = "Yapay zekâ / dosya paylaşım servisine büyük yükleme", Level = AlertLevel.Warning,
+            Description = "Bir cihaz son bir saatte yapay zekâ veya dosya paylaşım servislerine 'Eşik' MB'tan fazla veri yükledi (şirket verisi dışarı çıkıyor olabilir).",
+            Type = AlertRuleType.State, Metric = "shadow-upload", MetricThreshold = 100, CooldownMinutes = 360,
+        },
         new()
         {
             Id = "fg-unreachable", BuiltIn = true, Name = "FortiGate bağlantısı kesildi", Level = AlertLevel.Critical,

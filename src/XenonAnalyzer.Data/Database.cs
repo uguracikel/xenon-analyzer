@@ -9,7 +9,7 @@ namespace XenonAnalyzer.Data;
 /// </summary>
 public sealed class Database
 {
-    public const int SchemaVersion = 5;
+    public const int SchemaVersion = 6;
 
     private readonly DbProviderFactory _factory;
     private readonly string _connectionString;
@@ -100,6 +100,17 @@ public sealed class Database
             await ExecAsync(conn, "INSERT INTO schema_info (version) VALUES (5);", ct, tx).ConfigureAwait(false);
             await tx.CommitAsync(ct).ConfigureAwait(false);
         }
+
+        if (current < 6)
+        {
+            await using var tx = await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+            foreach (var sql in Schema.V6)
+            {
+                await ExecAsync(conn, sql, ct, tx).ConfigureAwait(false);
+            }
+            await ExecAsync(conn, "INSERT INTO schema_info (version) VALUES (6);", ct, tx).ConfigureAwait(false);
+            await tx.CommitAsync(ct).ConfigureAwait(false);
+        }
     }
 
     public long GetDatabaseSizeBytes()
@@ -154,7 +165,7 @@ internal static class Schema
         "srcip", "srcport", "srcintf", "srccountry", "dstip", "dstport", "dstintf", "dstcountry",
         "policyid", "service", "proto", "app", "appcat", "usr", "grp", "sentbyte", "rcvdbyte", "duration",
         "attack", "attackid", "severity", "virus", "url", "hostname", "catdesc", "msg", "logdesc",
-        "remip", "tunneltype", "tunnelid", "status", "reason", "fields", "srcname",
+        "remip", "tunneltype", "tunnelid", "status", "reason", "fields", "srcname", "svc", "svccat", "ioc",
     ];
 
     public static readonly string[] V1 =
@@ -265,6 +276,113 @@ internal static class Schema
             created INTEGER NOT NULL
         );
         """,
+    ];
+
+    public static readonly string[] V6 =
+    [
+        // Shadow IT / yapay zekâ servis sınıflandırması ve tehdit istihbaratı eşleşmesi
+        "ALTER TABLE logs ADD COLUMN svc TEXT;",
+        "ALTER TABLE logs ADD COLUMN svccat TEXT;",
+        "ALTER TABLE logs ADD COLUMN ioc TEXT;",
+        "CREATE INDEX ix_logs_svccat_ts ON logs (svccat, ts) WHERE svccat IS NOT NULL;",
+        "CREATE INDEX ix_logs_ioc_ts ON logs (ts) WHERE ioc IS NOT NULL;",
+        "INSERT INTO maintenance (key, value) SELECT 'backfill_svc_upto', COALESCE(MAX(id), 0) FROM logs;",
+
+        // MITRE ve vaka bağlantısı
+        "ALTER TABLE alerts ADD COLUMN mitre TEXT;",
+        "ALTER TABLE alerts ADD COLUMN incident_id INTEGER;",
+        "CREATE INDEX ix_alerts_incident ON alerts (incident_id) WHERE incident_id IS NOT NULL;",
+
+        """
+        CREATE TABLE incidents (
+            id INTEGER PRIMARY KEY,
+            created INTEGER NOT NULL,
+            updated INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            severity INTEGER NOT NULL,
+            status TEXT NOT NULL,
+            assignee TEXT,
+            description TEXT,
+            created_by TEXT,
+            key TEXT,
+            mitre TEXT,
+            closed INTEGER
+        );
+        """,
+        "CREATE INDEX ix_incidents_status ON incidents (status, updated);",
+        """
+        CREATE TABLE incident_notes (
+            id INTEGER PRIMARY KEY,
+            incident_id INTEGER NOT NULL,
+            ts INTEGER NOT NULL,
+            author TEXT,
+            kind TEXT NOT NULL,
+            text TEXT NOT NULL
+        );
+        """,
+        "CREATE INDEX ix_incident_notes ON incident_notes (incident_id, ts);",
+
+        """
+        CREATE TABLE playbook_runs (
+            id INTEGER PRIMARY KEY,
+            ts INTEGER NOT NULL,
+            playbook_id TEXT NOT NULL,
+            playbook_name TEXT NOT NULL,
+            alert_id INTEGER,
+            result TEXT NOT NULL
+        );
+        """,
+        "CREATE INDEX ix_playbook_runs_ts ON playbook_runs (ts);",
+
+        """
+        CREATE TABLE report_files (
+            id INTEGER PRIMARY KEY,
+            ts INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            template TEXT NOT NULL,
+            format TEXT NOT NULL,
+            path TEXT NOT NULL,
+            size INTEGER NOT NULL,
+            schedule_id TEXT,
+            created_by TEXT
+        );
+        """,
+
+        // Saatlik trafik özeti (anomali taban çizgisi ve varlık grafikleri için)
+        """
+        CREATE TABLE traffic_hourly (
+            hour INTEGER NOT NULL,
+            srcip TEXT NOT NULL,
+            device TEXT NOT NULL,
+            who TEXT,
+            sent INTEGER NOT NULL,
+            rcvd INTEGER NOT NULL,
+            sessions INTEGER NOT NULL,
+            shadow_sent INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (hour, srcip, device)
+        );
+        """,
+        "CREATE INDEX ix_traffic_hourly_src ON traffic_hourly (srcip, hour);",
+
+        """
+        CREATE TABLE assets (
+            id INTEGER PRIMARY KEY,
+            akey TEXT NOT NULL UNIQUE,
+            mac TEXT,
+            ip TEXT,
+            hostname TEXT,
+            os TEXT,
+            devtype TEXT,
+            vendor TEXT,
+            who TEXT,
+            device TEXT,
+            intf TEXT,
+            first_seen INTEGER NOT NULL,
+            last_seen INTEGER NOT NULL,
+            note TEXT
+        );
+        """,
+        "CREATE INDEX ix_assets_last ON assets (last_seen);",
     ];
 
     public static readonly string[] V5 =

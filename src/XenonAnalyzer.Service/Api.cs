@@ -199,6 +199,12 @@ public static class Api
                 r.WindowMinutes = Math.Clamp(r.WindowMinutes, 1, 24 * 60);
                 r.CooldownMinutes = Math.Clamp(r.CooldownMinutes, 0, 7 * 24 * 60);
                 r.SilentMinutes = Math.Clamp(r.SilentMinutes, 1, 24 * 60);
+                r.MetricThreshold = Math.Clamp(r.MetricThreshold, 0, 10_000_000);
+                if (r.Steps is not null)
+                {
+                    if (r.Steps.Length is 0 or > 8) return Results.Problem($"'{r.Name}': korelasyon kuralında 1–8 adım olmalı.", statusCode: 400);
+                    foreach (var st in r.Steps) st.Threshold = Math.Clamp(st.Threshold, 1, 100_000);
+                }
             }
             await store.SaveRulesAsync(rules, ct);
             engine.SetRules(rules);
@@ -547,6 +553,8 @@ public sealed class LogSearchQuery
     public string? Q { get; set; }
     public string? Field { get; set; }
     public string? Value { get; set; }
+    public bool? Ioc { get; set; }
+    public bool? Shadow { get; set; }
     public int? Page { get; set; }
     public int? PageSize { get; set; }
     public bool? Fields { get; set; }
@@ -563,6 +571,7 @@ public sealed class LogSearchQuery
             EventKinds = ParseEnums<SecurityEventKind>(Kind),
             SrcIp = SrcIp, DstIp = DstIp, DstPort = DstPort, User = User, Action = Action, Country = Country, Device = Device,
             Field = string.IsNullOrWhiteSpace(Field) ? null : Field, Value = Value,
+            OnlyIoc = Ioc == true, OnlyShadow = Shadow == true,
             Text = Q,
             Page = Page ?? 1,
             PageSize = PageSize ?? 100,

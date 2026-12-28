@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { api } from '../api';
+import { Fragment, useEffect, useState } from 'react';
+import { api, qs } from '../api';
 import { useApi } from '../hooks';
 import { Card, Empty, ErrorBox, Loading } from '../components/all';
 import { dt, num, KIND_LABELS } from '../format';
@@ -7,15 +7,17 @@ import type { Me } from '../api';
 
 type Level = 'Info' | 'Warning' | 'Critical';
 
-interface AlertRow {
+export interface AlertRow {
   id: number; ts: string; ruleId: string; ruleName: string; level: Level; key?: string; count: number;
   firstSeen?: string; lastSeen?: string; country?: string; message: string; acknowledged: boolean; ackBy?: string; notifyResult?: string;
+  mitre?: string | null; incidentId?: number | null;
 }
 
+interface Step { kinds: string[]; threshold: number; label?: string }
 interface Rule {
-  id: string; name: string; description?: string; enabled: boolean; builtIn: boolean; type: 'EventThreshold' | 'DeviceSilent';
+  id: string; name: string; description?: string; enabled: boolean; builtIn: boolean; type: 'EventThreshold' | 'DeviceSilent' | 'Metric' | 'State' | 'Correlation';
   level: Level; kinds: string[]; severities?: string[] | null; groupBy: string; threshold: number; windowMinutes: number;
-  cooldownMinutes: number; silentMinutes: number;
+  cooldownMinutes: number; silentMinutes: number; metricThreshold: number; metric?: string | null; steps?: Step[] | null; mitre?: string | null;
 }
 
 interface Channel { enabled: boolean; minLevel: Level; rules?: string[] | null }
@@ -29,7 +31,7 @@ interface NotifySettings {
 const LEVEL_LABEL: Record<Level, string> = { Info: 'Bilgi', Warning: 'Uyarı', Critical: 'Kritik' };
 const GROUP_LABEL: Record<string, string> = { srcip: 'Kaynak IP', user: 'Kullanıcı', attack: 'Saldırı', device: 'Cihaz', none: '— (toplam)' };
 
-export function Alerts({ me }: { me: Me }) {
+export function Alerts({ me, params, nav }: { me: Me; params?: Record<string, string>; nav?: (p: string, params?: Record<string, string>) => void }) {
   const [tab, setTab] = useState<'list' | 'rules' | 'notify'>('list');
   const isAdmin = me.role === 'admin';
   return (
@@ -45,46 +47,87 @@ export function Alerts({ me }: { me: Me }) {
           {isAdmin && <button className={tab === 'notify' ? 'on' : ''} onClick={() => setTab('notify')} type="button">Bildirimler</button>}
         </div>
       </div>
-      {tab === 'list' && <AlertList />}
+      {tab === 'list' && <AlertList params={params} nav={nav} />}
       {tab === 'rules' && <Rules isAdmin={isAdmin} />}
       {tab === 'notify' && isAdmin && <Notify />}
     </>
   );
 }
 
-function AlertList() {
+function AlertList({ params, nav }: { params?: Record<string, string>; nav?: (p: string, params?: Record<string, string>) => void }) {
   const [onlyOpen, setOnlyOpen] = useState(false);
-  const { data, error, reload } = useApi<{ unacknowledged: number; rows: AlertRow[] }>(`/api/alerts?limit=300&open=${onlyOpen}`, 15_000);
+  const mitre = params?.mitre;
+  const rule = params?.rule;
+  const url = mitre || rule
+    ? `/api/alerts/search${qs({ mitre, rule, days: params?.days ?? 30, limit: 500 })}`
+    : `/api/alerts?limit=300&open=${onlyOpen}`;
+  const { data, error, reload } = useApi<{ unacknowledged: number; rows: AlertRow[] }>(url, 15_000);
+  const [sel, setSel] = useState<Set<number>>(new Set());
+  const [ai, setAi] = useState<{ id: number; text?: string; error?: string } | null>(null);
   if (error) return <ErrorBox error={error} />;
   if (!data) return <Loading />;
   const ack = async (id?: number) => {
     await api.post(id ? `/api/alerts/${id}/ack` : '/api/alerts/ack-all');
     reload();
   };
+  const toggle = (id: number) => { const n = new Set(sel); if (n.has(id)) n.delete(id); else n.add(id); setSel(n); };
+  const openIncident = async () => {
+    const rows = data.rows.filter((r) => sel.has(r.id));
+    if (rows.length === 0) return;
+    const worst = rows.some((r) => r.level === 'Critical') ? 'Critical' : rows.some((r) => r.level === 'Warning') ? 'Warning' : 'Info';
+    const title = prompt('Vaka başlığı', rows.length === 1 ? `${rows[0].ruleName}${rows[0].key ? ' — ' + rows[0].key : ''}` : `${rows[0].ruleName} ve ${rows.length - 1} uyarı daha`);
+    if (!title) return;
+    const r = await api.post<{ id: number }>('/api/incidents', { title, severity: worst, description: rows.map((x) => x.message).join('\n'), alertIds: [...sel] });
+    setSel(new Set());
+    nav?.('incidents', { id: String(r.id) });
+  };
+  const explain = async (id: number) => {
+    setAi({ id });
+    try { const r = await api.post<{ text: string }>(`/api/alerts/${id}/ai`); setAi({ id, text: r.text }); }
+    catch (e) { setAi({ id, error: e instanceof Error ? e.message : String(e) }); }
+  };
   return (
     <Card
-      title={<>Alarmlar <span className="muted small">({num(data.unacknowledged)} onaylanmamış)</span></>}
-      actions={<div style={{ display: 'flex', gap: 8 }}>
-        <label className="check"><input type="checkbox" checked={onlyOpen} onChange={(e) => setOnlyOpen(e.target.checked)} /> Sadece onaylanmamışlar</label>
+      title={<>Alarmlar <span className="muted small">({num(data.unacknowledged)} onaylanmamış)</span>
+        {(mitre || rule) && <span className="chip" style={{ marginLeft: 10 }}>{mitre ? `MITRE ${mitre}` : `Kural: ${rule}`} <a onClick={() => nav?.('alerts')}> ✕</a></span>}</>}
+      actions={<div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+        {sel.size > 0 && <button className="btn primary" onClick={openIncident} type="button">Seçilen {sel.size} uyarıyla vaka aç</button>}
+        {!mitre && !rule && <label className="check"><input type="checkbox" checked={onlyOpen} onChange={(e) => setOnlyOpen(e.target.checked)} /> Sadece onaylanmamışlar</label>}
         {data.unacknowledged > 0 && <button className="btn ghost" onClick={() => ack()} type="button">Tümünü onayla</button>}
       </div>}
     >
       {data.rows.length === 0 ? <Empty text="Henüz alarm yok." /> : (
         <div className="table-wrap">
           <table className="logs alerts">
-            <thead><tr><th>Zaman</th><th>Seviye</th><th>Kural</th><th>Anahtar</th><th>Sayı</th><th>Mesaj</th><th>Bildirim</th><th></th></tr></thead>
+            <thead><tr><th></th><th>Zaman</th><th>Seviye</th><th>Kural</th><th>Anahtar</th><th>Sayı</th><th>Mesaj</th><th>MITRE / vaka</th><th>Bildirim</th><th></th></tr></thead>
             <tbody>
               {data.rows.map((a) => (
-                <tr key={a.id} className={a.acknowledged ? 'acked' : ''}>
+                <Fragment key={a.id}>
+                <tr className={a.acknowledged ? 'acked' : ''}>
+                  <td><input type="checkbox" checked={sel.has(a.id)} onChange={() => toggle(a.id)} /></td>
                   <td>{dt(a.ts)}</td>
                   <td><span className={`pill lvl-${a.level}`}>{LEVEL_LABEL[a.level]}</span></td>
                   <td>{a.ruleName}</td>
                   <td className="mono">{a.key ?? '—'}{a.country ? <span className="muted"> ({a.country})</span> : null}</td>
                   <td>{a.count || '—'}</td>
                   <td className="wrap">{a.message}</td>
+                  <td className="small">
+                    {(a.mitre ?? '').split(',').filter(Boolean).map((t) => <a key={t} className="mitre-chip" onClick={() => nav?.('alerts', { mitre: t })} title="Bu tekniğe ait uyarılar">{t}</a>)}
+                    {a.incidentId ? <a className="inc-chip" onClick={() => nav?.('incidents', { id: String(a.incidentId) })}>Vaka #{a.incidentId}</a> : null}
+                  </td>
                   <td className="small muted">{a.notifyResult ?? '—'}</td>
-                  <td>{a.acknowledged ? <span className="muted small">✓ {a.ackBy}</span> : <button className="btn ghost small" onClick={() => ack(a.id)} type="button">Onayla</button>}</td>
+                  <td style={{ whiteSpace: 'nowrap' }}>
+                    <button className="btn ghost small" onClick={() => explain(a.id)} type="button" title="Yapay zekâ ile açıkla">YZ</button>{' '}
+                    {a.acknowledged ? <span className="muted small">✓ {a.ackBy}</span> : <button className="btn ghost small" onClick={() => ack(a.id)} type="button">Onayla</button>}
+                  </td>
                 </tr>
+                {ai?.id === a.id && (
+                  <tr><td colSpan={10}><div className="ai-box">
+                    <div className="ai-head">Yapay zekâ açıklaması <a onClick={() => setAi(null)}>✕</a></div>
+                    {ai.error ? <div className="error">{ai.error}</div> : ai.text ? <div className="ai-text">{ai.text}</div> : <span className="muted">Hazırlanıyor…</span>}
+                  </div></td></tr>
+                )}
+                </Fragment>
               ))}
             </tbody>
           </table>
@@ -137,10 +180,35 @@ function Rules({ isAdmin }: { isAdmin: boolean }) {
                   </select>
                 </td>
                 <td className="small wrap">
-                  {r.type === 'DeviceSilent' ? 'Cihazdan log gelmemesi' : r.kinds.map((k) => KIND_LABELS[k] ?? k).join(', ')}
+                  {r.type === 'DeviceSilent' ? 'Cihazdan log gelmemesi'
+                    : r.type === 'Correlation' ? <StepsEditor steps={r.steps ?? []} disabled={!isAdmin} onChange={(steps) => update(i, { steps })} />
+                    : r.type === 'Metric' ? `FortiGate API: ${r.metric}`
+                    : r.type === 'State' ? STATE_LABEL[r.metric ?? ''] ?? 'Durum değişikliği'
+                    : r.kinds.map((k) => KIND_LABELS[k] ?? k).join(', ')}
                   {r.severities?.length ? <div className="muted">Şiddet: {r.severities.join(', ')}</div> : null}
+                  {r.mitre || MITRE_HINT[r.id] ? <div className="muted">MITRE: {r.mitre || MITRE_HINT[r.id]}</div> : null}
                 </td>
-                {r.type === 'DeviceSilent' ? (
+                {r.type === 'State' && ANOMALY[r.metric ?? ''] ? (
+                  <>
+                    <td colSpan={2}><NumInput value={r.metricThreshold} disabled={!isAdmin} onChange={(v) => update(i, { metricThreshold: v })} suffix={ANOMALY[r.metric ?? ''].min} />
+                      {ANOMALY[r.metric ?? ''].factor && <div style={{ marginTop: 4 }}><NumInput value={r.threshold} disabled={!isAdmin} onChange={(v) => update(i, { threshold: v })} suffix="× olağan değer" /></div>}</td>
+                    <td>Cihaz (IP)</td>
+                  </>
+                ) : r.type === 'State' ? (
+                  <><td colSpan={2} className="muted small">Değişiklik anında</td><td>—</td></>
+                ) : r.type === 'Metric' ? (
+                  <>
+                    <td><NumInput value={r.metricThreshold} disabled={!isAdmin} onChange={(v) => update(i, { metricThreshold: v })} suffix={r.metric === 'sessions' ? 'oturum' : '%'} /></td>
+                    <td><NumInput value={r.windowMinutes} disabled={!isAdmin} onChange={(v) => update(i, { windowMinutes: v })} /></td>
+                    <td>Cihaz</td>
+                  </>
+                ) : r.type === 'Correlation' ? (
+                  <>
+                    <td className="muted small">adımlarda</td>
+                    <td><NumInput value={r.windowMinutes} disabled={!isAdmin} onChange={(v) => update(i, { windowMinutes: v })} /></td>
+                    <td>{GROUP_LABEL[r.groupBy] ?? r.groupBy}</td>
+                  </>
+                ) : r.type === 'DeviceSilent' ? (
                   <>
                     <td colSpan={2}><NumInput value={r.silentMinutes} disabled={!isAdmin} onChange={(v) => update(i, { silentMinutes: v })} suffix="dk sessizlik" /></td>
                     <td>Cihaz</td>
@@ -164,6 +232,39 @@ function Rules({ isAdmin }: { isAdmin: boolean }) {
       </div>
       <p className="muted small">Örnek: "Eşik 5, pencere 10, gruplama Kaynak IP" → aynı IP'den 10 dakika içinde 5 olay olursa alarm üretilir. "Tekrar bildirim" süresi boyunca aynı IP için yeni alarm gönderilmez.</p>
     </Card>
+  );
+}
+
+const STATE_LABEL: Record<string, string> = {
+  unreachable: 'FortiGate API ile ulaşılamıyor', reachable: 'FortiGate yeniden erişilebilir', wan: 'WAN bağlantısı koptu', 'wan-up': 'WAN geri geldi',
+  vpn: 'Site-to-site VPN düştü', 'vpn-up': 'VPN yeniden açıldı', ha: 'HA durumu değişti', asset: 'Envanterde olmayan yeni cihaz',
+};
+const ANOMALY: Record<string, { min: string; factor: boolean }> = {
+  'anomaly-upload': { min: 'MB en az (saatlik)', factor: true },
+  'anomaly-download': { min: 'MB en az (saatlik)', factor: true },
+  'anomaly-sessions': { min: 'oturum en az (saatlik)', factor: true },
+  'shadow-upload': { min: 'MB / saat (yapay zekâ + dosya paylaşımı)', factor: false },
+};
+const MITRE_HINT: Record<string, string> = {
+  'admin-bruteforce': 'T1110', 'vpn-bruteforce': 'T1110, T1133', 'admin-login': 'T1078', 'ips-critical': 'T1190', virus: 'T1204', 'config-change': 'T1562',
+  'ioc-hit': 'T1071', 'corr-admin-brute-success': 'T1110, T1078', 'corr-vpn-brute-success': 'T1110, T1078, T1133', 'corr-scan-exploit': 'T1595, T1190',
+  'corr-virus-ioc': 'T1204, T1071', 'new-asset': 'T1200', 'anomaly-upload': 'T1048', 'anomaly-sessions': 'T1046', 'shadow-ai-upload': 'T1567',
+};
+
+function StepsEditor({ steps, disabled, onChange }: { steps: Step[]; disabled?: boolean; onChange: (s: Step[]) => void }) {
+  return (
+    <div className="steps-edit">
+      {steps.map((s, i) => (
+        <div key={i} className="step-row">
+          <span className="step-no">{i + 1}</span>
+          <input type="number" min={1} value={s.threshold} disabled={disabled} style={{ width: 60 }}
+            onChange={(e) => onChange(steps.map((x, n) => (n === i ? { ...x, threshold: Math.max(1, Number(e.target.value) || 1) } : x)))} />
+          <span>× {s.label ?? s.kinds.map((k) => KIND_LABELS[k] ?? k).join(' / ')}</span>
+          {i < steps.length - 1 && <span className="muted">→</span>}
+        </div>
+      ))}
+      <div className="muted">Aynı kaynaktan, sırayla ve pencere süresi içinde.</div>
+    </div>
   );
 }
 

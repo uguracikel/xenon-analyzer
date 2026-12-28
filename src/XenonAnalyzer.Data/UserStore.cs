@@ -30,6 +30,17 @@ public sealed class UserStore
 
     public UserStore(Database db) => _db = db;
 
+    public async Task<List<string>> ListUsernamesAsync(CancellationToken ct)
+    {
+        await using var conn = await _db.OpenAsync(ct).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT username FROM users ORDER BY username;";
+        var list = new List<string>();
+        await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await r.ReadAsync(ct).ConfigureAwait(false)) list.Add(r.GetString(0));
+        return list;
+    }
+
     public async Task<bool> AnyUserAsync(CancellationToken ct)
     {
         await using var conn = await _db.OpenAsync(ct).ConfigureAwait(false);

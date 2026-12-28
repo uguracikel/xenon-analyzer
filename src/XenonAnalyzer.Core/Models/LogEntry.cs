@@ -67,6 +67,13 @@ public sealed class LogEntry
 
     /// <summary>Kaynak cihazın adı (FortiGate cihaz tanıma: "srcname"). Kimlik doğrulama yoksa kullanıcı yerine gösterilir.</summary>
     public string? SrcName { get; set; }
+
+    /// <summary>Tanınan bulut/yapay zekâ servisi (ör. "ChatGPT") ve kategorisi (ai, storage, remote, proxy, mail, social).</summary>
+    public string? Svc { get; set; }
+    public string? SvcCat { get; set; }
+
+    /// <summary>Tehdit istihbaratı eşleşmesi: "liste: gösterge" (ör. "Feodo Tracker: 1.2.3.4").</summary>
+    public string? Ioc { get; set; }
     public string? Group { get; set; }
     public long? SentByte { get; set; }
     public long? RcvdByte { get; set; }

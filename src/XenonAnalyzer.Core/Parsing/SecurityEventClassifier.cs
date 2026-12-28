@@ -17,6 +17,8 @@ public enum SecurityEventKind
     VirusDetected,
     WebBlocked,
     LocalDenied,
+    /// <summary>Tehdit istihbaratı listesindeki IP/alan adıyla iletişim.</summary>
+    IocMatch,
 }
 
 /// <summary>Olay önem derecesi (şartname: INFO, LOW, MEDIUM, HIGH, CRITICAL).</summary>
@@ -46,6 +48,7 @@ public static class SecurityEventClassifier
 
     public static SecurityEventKind Classify(LogEntry e)
     {
+        if (e.Ioc is not null) return SecurityEventKind.IocMatch;
         switch (e.Category)
         {
             case LogCategory.Ips:
@@ -78,6 +81,7 @@ public static class SecurityEventClassifier
     /// </summary>
     public static EventImportance Importance(SecurityEventKind kind, string? severity, string? level) => kind switch
     {
+        SecurityEventKind.IocMatch => EventImportance.Critical,
         SecurityEventKind.IpsAttack => FromSeverity(severity) ?? EventImportance.High,
         SecurityEventKind.VirusDetected => EventImportance.High,
         SecurityEventKind.AdminLoginFailed => EventImportance.Medium,

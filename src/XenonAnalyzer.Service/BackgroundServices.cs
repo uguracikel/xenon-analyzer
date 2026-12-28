@@ -12,10 +12,12 @@ public sealed class IngestHostedService : BackgroundService
     private readonly IngestStats _stats;
     private readonly LogWriter _writer;
     private readonly IEnumerable<ILogObserver> _observers;
+    private readonly IEnumerable<ILogEnricher> _enrichers;
     private readonly ILogger<IngestHostedService> _logger;
 
-    public IngestHostedService(IOptions<AppOptions> options, IngestStats stats, LogWriter writer, IEnumerable<ILogObserver> observers, ILogger<IngestHostedService> logger)
+    public IngestHostedService(IOptions<AppOptions> options, IngestStats stats, LogWriter writer, IEnumerable<ILogObserver> observers, IEnumerable<ILogEnricher> enrichers, ILogger<IngestHostedService> logger)
     {
+        _enrichers = enrichers;
         _options = options.Value;
         _stats = stats;
         _writer = writer;
@@ -32,7 +34,7 @@ public sealed class IngestHostedService : BackgroundService
 
         var channel = LogPipeline.CreateChannel(pipelineOptions);
         var pipeline = new LogPipeline(channel.Reader, _writer, _stats, pipelineOptions, _writer, _observers,
-            msg => _logger.LogWarning("{Message}", msg));
+            msg => _logger.LogWarning("{Message}", msg), _enrichers);
 
         if (_options.Syslog.AllowedSources.Count == 0)
         {

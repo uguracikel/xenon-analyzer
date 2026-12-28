@@ -56,7 +56,7 @@ public static class EmailFormat
 public static class ImplicitTlsSmtp
 {
     public static async Task SendAsync(string host, int port, string? user, string? pass, string from, IReadOnlyList<string> to,
-        string subject, string text, string html, CancellationToken ct)
+        string subject, string text, string html, CancellationToken ct, IReadOnlyList<string>? attachments = null)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(TimeSpan.FromSeconds(30));
@@ -100,7 +100,7 @@ public static class ImplicitTlsSmtp
         await Cmd($"MAIL FROM:<{Addr(from)}>", 250).ConfigureAwait(false);
         foreach (var r in to) await Cmd($"RCPT TO:<{Addr(r)}>", 250).ConfigureAwait(false);
         await Cmd("DATA", 354).ConfigureAwait(false);
-        await Cmd(BuildMime(from, to, subject, text, html) + "\r\n.", 250).ConfigureAwait(false);
+        await Cmd(BuildMime(from, to, subject, text, html, attachments) + "\r\n.", 250).ConfigureAwait(false);
         try { await Cmd("QUIT", 221).ConfigureAwait(false); } catch (Exception ex) when (ex is IOException or SmtpProtocolException) { /* gönderildi */ }
     }
 
@@ -112,12 +112,15 @@ public static class ImplicitTlsSmtp
         return addr;
     }
 
-    internal static string BuildMime(string from, IReadOnlyList<string> to, string subject, string text, string html)
+    internal static string BuildMime(string from, IReadOnlyList<string> to, string subject, string text, string html, IReadOnlyList<string>? attachments = null)
     {
         var boundary = "xenon_" + Guid.NewGuid().ToString("N");
-        static string B64Lines(string s)
+        var mixed = "xenonmix_" + Guid.NewGuid().ToString("N");
+        var hasAtt = attachments is { Count: > 0 };
+        static string B64Lines(string s) => B64Bytes(Encoding.UTF8.GetBytes(s));
+        static string B64Bytes(byte[] bytes)
         {
-            var b = Convert.ToBase64String(Encoding.UTF8.GetBytes(s));
+            var b = Convert.ToBase64String(bytes);
             var sb = new StringBuilder();
             for (var i = 0; i < b.Length; i += 76) sb.Append(b, i, Math.Min(76, b.Length - i)).Append("\r\n");
             return sb.ToString();
@@ -129,10 +132,25 @@ public static class ImplicitTlsSmtp
         sb.Append($"Date: {DateTimeOffset.UtcNow:r}\r\n");
         sb.Append($"Message-ID: <{Guid.NewGuid():N}@xenon-analyzer>\r\n");
         sb.Append("MIME-Version: 1.0\r\n");
+        if (hasAtt) sb.Append($"Content-Type: multipart/mixed; boundary=\"{mixed}\"\r\n\r\n--{mixed}\r\n");
         sb.Append($"Content-Type: multipart/alternative; boundary=\"{boundary}\"\r\n\r\n");
         sb.Append($"--{boundary}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n{B64Lines(text)}");
         sb.Append($"--{boundary}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n{B64Lines(html)}");
         sb.Append($"--{boundary}--");
+        if (hasAtt)
+        {
+            foreach (var path in attachments!)
+            {
+                var name = Path.GetFileName(path);
+                var enc = $"=?UTF-8?B?{Convert.ToBase64String(Encoding.UTF8.GetBytes(name))}?=";
+                var type = name.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) ? "application/pdf"
+                    : name.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase) ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                    : name.EndsWith(".html", StringComparison.OrdinalIgnoreCase) ? "text/html" : "application/octet-stream";
+                sb.Append($"\r\n--{mixed}\r\nContent-Type: {type}; name=\"{enc}\"\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename=\"{enc}\"\r\n\r\n");
+                sb.Append(B64Bytes(File.ReadAllBytes(path)));
+            }
+            sb.Append($"\r\n--{mixed}--");
+        }
         return sb.ToString();
     }
 }

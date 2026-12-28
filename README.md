@@ -29,6 +29,20 @@ FortiGate güvenlik duvarlarından **syslog** ile log toplayan, saklayan ve Fort
 | FortiGate Alerts | Alarmlar ve kurallar (ulaşılamıyor, CPU/RAM eşiği, WAN koptu, VPN düştü, HA değişti, kaba kuvvet, kritik IPS…) |
 | Device Reports | Yazdırılabilir / PDF olarak kaydedilebilir günlük sağlık raporu |
 
+**SOC** (v0.7.0)
+
+| Sayfa | İçerik |
+|---|---|
+| Vakalar | Uyarıları vakada toplama, durum (açık / inceleniyor / çözüldü / kapandı), atama, notlar, zaman çizelgesi |
+| Tehdit İstihbaratı | Ücretsiz listeler (Feodo Tracker, URLhaus, Spamhaus DROP, Emerging Threats, OpenPhish) + özel liste/istisnalar; iç ağdan zararlı adreslere giden bağlantılar, geriye dönük tarama |
+| MITRE ATT&CK | Uyarıların taktik/teknik matrisi, tekniğe tıklayınca ilgili uyarılar |
+| Shadow IT / Yapay Zekâ | ChatGPT, Claude, Gemini, Copilot, DeepSeek…; WeTransfer, Drive, Dropbox…; AnyDesk, TeamViewer…; VPN/proxy; kim, hangi servise ne kadar veri yükledi |
+| Varlık Envanteri | MAC, IP, bilgisayar adı, işletim sistemi, üretici; yeni cihaz uyarısı (ilk 24 saat öğrenme), cihaz başına saatlik trafik |
+| Otomasyon | Uyarıda otomatik vaka açma, e-posta, Telegram, webhook, yapay zekâ incelemesi; isteğe bağlı yapay zekâ asistanı (Anthropic API) |
+| Raporlar | 10 hazır şablon (yönetici özeti, güvenlik, bant genişliği, kullanıcı, web, VPN, tehdit/anomali, Shadow IT, vakalar/MITRE, cihaz sağlığı); PDF (Edge), Excel, HTML; Türkçe/İngilizce; zamanlanmış e-posta |
+
+Yeni uyarılar: tehdit listesi eşleşmesi, korelasyonlar (kaba kuvvet → başarılı giriş, tarama → saldırı, virüs → zararlı sunucu), olağandışı yükleme/indirme/bağlantı sayısı (cihazın kendi 14 günlük geçmişine göre), yapay zekâ/dosya paylaşımına büyük yükleme, ağda yeni cihaz.
+
 **Log Analizi**: Güvenlik Özeti, Saldırılar (IPS), Giriş Denemeleri, Taramalar, VPN Olayları, Web Kullanımı. **Xenon**: Sistem Durumu.
 
 ### Salt okunur ilke
@@ -133,5 +147,6 @@ Simülatörle ölçülen değerler (gerçek trafikte değişir):
 - [x] 7. FortiGate izleme (salt okunur REST API): CPU/RAM/disk, WAN/LAN, SD-WAN, VPN, oturum, HA, trafik analizi, izleme alarmları
 - [-] Otomatik engelleme: salt okunur ilkeyle çeliştiği için yapılmayacak
 - [~] 8. Raporlar: yazdırılabilir cihaz raporu hazır; zamanlanmış PDF/Excel, Türkçe/İngilizce sonraki sürümde
+- [x] SOC: vakalar, korelasyon, tehdit istihbaratı, MITRE, otomasyon, anomali, Shadow IT, varlık envanteri, zamanlanmış PDF/Excel raporlar, yapay zekâ asistanı
 - [ ] SNMPv3 ve NetFlow/IPFIX toplayıcı, syslog TLS
 - [ ] 9. Ayarlar sayfası (panelden), kullanıcı yönetimi, TOTP 2FA, PostgreSQL, İngilizce arayüz

@@ -22,6 +22,15 @@ public interface ILogObserver
     void OnBatch(IReadOnlyList<LogEntry> entries);
 }
 
+/// <summary>
+/// Kayıtlar veritabanına yazılmadan önce çalışır ve kayıtları zenginleştirir
+/// (servis sınıflandırma, tehdit istihbaratı eşleşmesi). Hızlı olmalı: ağ/disk erişimi yapmaz.
+/// </summary>
+public interface ILogEnricher
+{
+    void Enrich(IReadOnlyList<LogEntry> entries);
+}
+
 public sealed class LogPipelineOptions
 {
     public int BatchSize { get; set; } = 500;
@@ -46,6 +55,7 @@ public sealed class LogPipeline
     private readonly ILogSink _sink;
     private readonly IParseErrorSink? _errorSink;
     private readonly IReadOnlyList<ILogObserver> _observers;
+    private readonly IReadOnlyList<ILogEnricher> _enrichers;
     private readonly IngestStats _stats;
     private readonly LogPipelineOptions _options;
     private readonly FortiLogParser _parser;
@@ -58,8 +68,10 @@ public sealed class LogPipeline
         LogPipelineOptions options,
         IParseErrorSink? errorSink = null,
         IEnumerable<ILogObserver>? observers = null,
-        Action<string>? log = null)
+        Action<string>? log = null,
+        IEnumerable<ILogEnricher>? enrichers = null)
     {
+        _enrichers = enrichers?.ToList() ?? [];
         _reader = reader;
         _sink = sink;
         _stats = stats;
@@ -169,6 +181,12 @@ public sealed class LogPipeline
         {
             var snapshot = batch.ToArray();
             batch.Clear();
+
+            foreach (var en in _enrichers)
+            {
+                try { en.Enrich(snapshot); }
+                catch (Exception ex) { _log?.Invoke($"Zenginleştirme hatası: {ex.Message}"); }
+            }
 
             for (var attempt = 0; ; attempt++)
             {
