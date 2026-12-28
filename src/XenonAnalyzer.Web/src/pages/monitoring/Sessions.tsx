@@ -1,32 +1,41 @@
+import { useDeviceSelection } from '../../deviceSelection';
 import { useMemo, useState } from 'react';
 import { Card, Chart, Loading } from '../../components/all';
 import { useApi } from '../../hooks';
 import { num } from '../../format';
-import { Hours, NoDevice, lineOption, useDevice, type Series } from './common';
+import { Hours, NoDevice, lineOption, type Series, DeviceSections, logDevicesOf, type Overview } from './common';
 import type { TrafficSummary } from '../Traffic';
 
 export function Sessions() {
-  const [devices, id, picker] = useDevice();
+  const sel = useDeviceSelection();
   const [hours, setHours] = useState(24);
+  if (!sel.devices) return <Loading />;
+  if (sel.devices.length === 0) return <Card><NoDevice /></Card>;
+  return (
+    <>
+      <div className="page-head">
+        <div><h2>Firewall Sessions</h2><p className="muted">Oturum sayısı ve yeni bağlantı hızı (REST API); protokol ve arayüz dağılımı (syslog).</p></div>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>{sel.picker}<Hours hours={hours} set={setHours} /></div>
+      </div>
+      <DeviceSections selected={sel.selected} render={(d) => <SessionsBody key={d.id} id={d.id} dev={d} hours={hours} />} />
+    </>
+  );
+}
+
+function SessionsBody({ id, dev, hours }: { id: number; dev: Overview; hours: number }) {
+  void dev;
   const series = useApi<Series>(id ? `/api/monitoring/${id}/metrics?keys=sessions,setuprate&hours=${hours}&points=300` : null, 60_000);
-  const traffic = useApi<TrafficSummary>(`/api/traffic?hours=1`, 60_000);
+  const traffic = useApi<TrafficSummary>(`/api/traffic?hours=1&device=${encodeURIComponent(logDevicesOf(dev))}`, 60_000);
   const opt = useMemo(() => series.data && lineOption(series.data, { sessions: 'Aktif oturum', setuprate: 'Yeni oturum/sn' }, hours), [series.data, hours]);
-  const dev = devices?.find((d) => d.id === id);
 
   const protoOpt = useMemo(() => traffic.data && {
     tooltip: { trigger: 'item' },
     series: [{ type: 'pie', radius: ['45%', '75%'], label: { formatter: '{b}\n{d}%' }, data: traffic.data.topProtocols.map((p) => ({ name: p.key, value: p.sessions })) }],
   }, [traffic.data]);
 
-  if (!devices) return <Loading />;
-  if (devices.length === 0) return <Card><NoDevice /></Card>;
 
   return (
     <>
-      <div className="page-head">
-        <div><h2>Firewall Sessions</h2><p className="muted">Oturum sayısı ve yeni bağlantı hızı (REST API); protokol ve arayüz dağılımı (syslog).</p></div>
-        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>{picker}<Hours hours={hours} set={setHours} /></div>
-      </div>
       <div className="stats">
         <div className="stat info"><span className="stat-value">{num(dev?.sessions)}</span><span className="stat-label">Aktif oturum</span></div>
         <div className="stat"><span className="stat-value">{num(dev?.setupRate)}</span><span className="stat-label">Yeni bağlantı / sn</span></div>

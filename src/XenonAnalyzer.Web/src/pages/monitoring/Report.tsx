@@ -1,7 +1,8 @@
+import { useDeviceSelection } from '../../deviceSelection';
 import { useApi } from '../../hooks';
 import { Card, Loading } from '../../components/all';
 import { bytes, dt, duration, num } from '../../format';
-import { NoDevice, useDevice } from './common';
+import { NoDevice, DeviceSections, logDevicesOf, type Overview } from './common';
 import type { StateResp } from './WanLan';
 import type { TrafficSummary } from '../Traffic';
 
@@ -10,24 +11,34 @@ interface Dash { ipsAttacks: number; viruses: number; adminLoginFailed: number; 
 
 /** Yazdırılabilir cihaz raporu (tarayıcıdan PDF olarak kaydedilebilir). */
 export function DeviceReport() {
-  const [devices, id, picker] = useDevice();
+  const sel = useDeviceSelection();
+
+  if (!sel.devices) return <Loading />;
+  if (sel.devices.length === 0) return <Card><NoDevice /></Card>;
+  return (
+    <>
+      <div className="page-head no-print">
+        <div><h2>Device Reports</h2><p className="muted">Günlük cihaz sağlık raporu. "Yazdır / PDF" ile PDF olarak kaydedin. Zamanlanmış PDF/Excel raporları sonraki sürümde.</p></div>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>{sel.picker}<button className="btn primary" onClick={() => window.print()} type="button">Yazdır / PDF</button></div>
+      </div>
+      <DeviceSections selected={sel.selected} render={(d) => <DeviceReportBody key={d.id} id={d.id} dev={d} />} />
+    </>
+  );
+}
+
+function DeviceReportBody({ id, dev }: { id: number; dev: Overview }) {
+  void dev;
   const st = useApi<StateResp>(id ? `/api/monitoring/${id}/state` : null);
   const cpu = useApi<Period[]>(id ? `/api/monitoring/${id}/compare?key=cpu` : null);
   const mem = useApi<Period[]>(id ? `/api/monitoring/${id}/compare?key=mem` : null);
-  const sec = useApi<Dash>('/api/dashboard?hours=24');
-  const traffic = useApi<TrafficSummary>('/api/traffic?hours=24');
-  if (!devices) return <Loading />;
-  if (devices.length === 0) return <Card><NoDevice /></Card>;
-  const d = devices.find((x) => x.id === id);
+  const sec = useApi<Dash>(`/api/dashboard?hours=24&device=${encodeURIComponent(logDevicesOf(dev))}`);
+  const traffic = useApi<TrafficSummary>(`/api/traffic?hours=24&device=${encodeURIComponent(logDevicesOf(dev))}`);
+  const d = dev;
   const s = st.data?.state;
   const f = (v?: number | null) => (v == null ? '—' : `%${v.toFixed(1)}`);
 
   return (
     <>
-      <div className="page-head no-print">
-        <div><h2>Device Reports</h2><p className="muted">Günlük cihaz sağlık raporu. "Yazdır / PDF" ile PDF olarak kaydedin. Zamanlanmış PDF/Excel raporları sonraki sürümde.</p></div>
-        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>{picker}<button className="btn primary" onClick={() => window.print()} type="button">Yazdır / PDF</button></div>
-      </div>
       <div className="report">
         <h1>Günlük Firewall Sağlık Raporu</h1>
         <p>{d?.name} ({d?.host}) · {d?.model} · {d?.version} · seri {d?.serial} · Rapor zamanı: {dt(Date.now())}</p>

@@ -64,6 +64,9 @@ public sealed class LogEntry
     public string? App { get; set; }
     public string? AppCat { get; set; }
     public string? User { get; set; }
+
+    /// <summary>Kaynak cihazın adı (FortiGate cihaz tanıma: "srcname"). Kimlik doğrulama yoksa kullanıcı yerine gösterilir.</summary>
+    public string? SrcName { get; set; }
     public string? Group { get; set; }
     public long? SentByte { get; set; }
     public long? RcvdByte { get; set; }

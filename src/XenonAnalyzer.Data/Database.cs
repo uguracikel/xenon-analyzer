@@ -9,7 +9,7 @@ namespace XenonAnalyzer.Data;
 /// </summary>
 public sealed class Database
 {
-    public const int SchemaVersion = 4;
+    public const int SchemaVersion = 5;
 
     private readonly DbProviderFactory _factory;
     private readonly string _connectionString;
@@ -89,6 +89,17 @@ public sealed class Database
             await ExecAsync(conn, "INSERT INTO schema_info (version) VALUES (4);", ct, tx).ConfigureAwait(false);
             await tx.CommitAsync(ct).ConfigureAwait(false);
         }
+
+        if (current < 5)
+        {
+            await using var tx = await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+            foreach (var sql in Schema.V5)
+            {
+                await ExecAsync(conn, sql, ct, tx).ConfigureAwait(false);
+            }
+            await ExecAsync(conn, "INSERT INTO schema_info (version) VALUES (5);", ct, tx).ConfigureAwait(false);
+            await tx.CommitAsync(ct).ConfigureAwait(false);
+        }
     }
 
     public long GetDatabaseSizeBytes()
@@ -143,7 +154,7 @@ internal static class Schema
         "srcip", "srcport", "srcintf", "srccountry", "dstip", "dstport", "dstintf", "dstcountry",
         "policyid", "service", "proto", "app", "appcat", "usr", "grp", "sentbyte", "rcvdbyte", "duration",
         "attack", "attackid", "severity", "virus", "url", "hostname", "catdesc", "msg", "logdesc",
-        "remip", "tunneltype", "tunnelid", "status", "reason", "fields",
+        "remip", "tunneltype", "tunnelid", "status", "reason", "fields", "srcname",
     ];
 
     public static readonly string[] V1 =
@@ -254,6 +265,15 @@ internal static class Schema
             created INTEGER NOT NULL
         );
         """,
+    ];
+
+    public static readonly string[] V5 =
+    [
+        // Kullanıcı adı olmayan ağlarda bilgisayar adı ("srcname") gösterilir
+        "ALTER TABLE logs ADD COLUMN srcname TEXT;",
+        "CREATE TABLE maintenance (key TEXT PRIMARY KEY, value TEXT);",
+        // Eski kayıtlar arka planda parça parça doldurulur (servis açılışını bekletmez)
+        "INSERT INTO maintenance (key, value) SELECT 'backfill_srcname_upto', COALESCE(MAX(id), 0) FROM logs;",
     ];
 
     public static readonly string[] V4 =

@@ -36,6 +36,38 @@ public sealed class RetentionService
     private static readonly LogCategory[] Security = [LogCategory.Ips, LogCategory.Virus, LogCategory.WebFilter, LogCategory.AppControl, LogCategory.DnsFilter, LogCategory.Ssl, LogCategory.UtmOther];
     private static readonly LogCategory[] Events = [LogCategory.EventSystem, LogCategory.EventVpn, LogCategory.EventUser, LogCategory.EventOther];
 
+    /// <summary>
+    /// v5 öncesi kayıtlarda bilgisayar adını ve pasif kullanıcı adını JSON'dan kolonlara taşır.
+    /// Her çağrı en fazla <paramref name="batch"/> satırlık bir id aralığını işler (yazıcıyı uzun süre bekletmez).
+    /// </summary>
+    /// <returns>Kalan iş varsa true.</returns>
+    public async Task<bool> BackfillSrcNameStepAsync(int batch, CancellationToken ct)
+    {
+        await using var conn = await _db.OpenAsync(ct).ConfigureAwait(false);
+        await using var get = conn.CreateCommand();
+        get.CommandText = "SELECT value FROM maintenance WHERE key = 'backfill_srcname_upto';";
+        var v = await get.ExecuteScalarAsync(ct).ConfigureAwait(false);
+        if (v is null || v is DBNull) return false;
+        var upto = Convert.ToInt64(v, System.Globalization.CultureInfo.InvariantCulture);
+        if (upto <= 0)
+        {
+            await Database.ExecAsync(conn, "DELETE FROM maintenance WHERE key = 'backfill_srcname_upto';", ct).ConfigureAwait(false);
+            return false;
+        }
+        var from = Math.Max(0, upto - batch);
+        await using var tx = await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+        await Database.ExecAsync(conn, """
+            UPDATE logs SET
+                srcname = COALESCE(srcname, json_extract(fields, '$.srcname')),
+                usr = COALESCE(usr, json_extract(fields, '$.unauthuser'))
+            WHERE id > @from AND id <= @upto
+              AND (fields LIKE '%"srcname"%' OR fields LIKE '%"unauthuser"%');
+            """, ct, tx, ("@from", from), ("@upto", upto)).ConfigureAwait(false);
+        await Database.ExecAsync(conn, "UPDATE maintenance SET value = @v WHERE key = 'backfill_srcname_upto';", ct, tx, ("@v", from.ToString(System.Globalization.CultureInfo.InvariantCulture))).ConfigureAwait(false);
+        await tx.CommitAsync(ct).ConfigureAwait(false);
+        return from > 0;
+    }
+
     /// <returns>Silinen toplam kayıt sayısı.</returns>
     public async Task<long> RunAsync(DateTimeOffset now, CancellationToken ct)
     {

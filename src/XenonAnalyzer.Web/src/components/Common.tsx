@@ -95,6 +95,8 @@ function cell(r: LogRow, c: Column): ReactNode {
       return r.severity ? <span className={`sev sev-${r.severity}`}>{r.severity.toLocaleUpperCase('en-US')}</span> : '—';
     case 'summary':
       return summary(r);
+    case 'user':
+      return r.user ? r.user : r.srcName ? <span title="Kullanıcı adı yok; FortiGate'in tanıdığı bilgisayar adı">{r.srcName} <span className="muted small">(PC)</span></span> : '—';
     case 'importance':
       return r.importance ? <span className={`imp imp-${r.importance}`}>{IMPORTANCE_LABELS[r.importance] ?? r.importance}</span> : '—';
     default: {

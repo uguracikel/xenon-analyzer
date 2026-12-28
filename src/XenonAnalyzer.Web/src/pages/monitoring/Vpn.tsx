@@ -1,19 +1,33 @@
+import { useDeviceSelection } from '../../deviceSelection';
 import { useMemo, useState } from 'react';
 import { Card, Chart, Empty, Loading } from '../../components/all';
 import { useApi } from '../../hooks';
 import { bytes, dt, duration } from '../../format';
-import { Hours, NoDevice, lineOption, useDevice, type Series } from './common';
+import { Hours, NoDevice, lineOption, type Series, DeviceSections, type Overview } from './common';
 import type { StateResp, Tunnel } from './WanLan';
 
 export function MonVpn() {
-  const [devices, id, picker] = useDevice();
+  const sel = useDeviceSelection();
   const [hours, setHours] = useState(24);
+  if (!sel.devices) return <Loading />;
+  if (sel.devices.length === 0) return <Card><NoDevice /></Card>;
+  return (
+    <>
+      <div className="page-head">
+        <div><h2>VPN İzleme</h2><p className="muted">IPsec ve SSL-VPN bağlantılarının anlık durumu. Xenon VPN bağlantılarını başlatmaz, kesmez veya değiştirmez.</p></div>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>{sel.picker}<Hours hours={hours} set={setHours} /></div>
+      </div>
+      <DeviceSections selected={sel.selected} render={(d) => <MonVpnBody key={d.id} id={d.id} dev={d} hours={hours} />} />
+    </>
+  );
+}
+
+function MonVpnBody({ id, dev, hours }: { id: number; dev: Overview; hours: number }) {
+  void dev;
   const st = useApi<StateResp>(id ? `/api/monitoring/${id}/state` : null, 30_000);
   const series = useApi<Series>(id ? `/api/monitoring/${id}/metrics?keys=vpn.ipsec.up,vpn.ssl.users&hours=${hours}&points=300` : null, 60_000);
   const opt = useMemo(() => series.data && lineOption(series.data, { 'vpn.ipsec.up': 'Açık IPsec tüneli', 'vpn.ssl.users': 'SSL-VPN kullanıcısı' }, hours, '', undefined, true), [series.data, hours]);
 
-  if (!devices) return <Loading />;
-  if (devices.length === 0) return <Card><NoDevice /></Card>;
   const s = st.data?.state;
   const tunnels = s?.ipsec ?? [];
   const site = tunnels.filter((t) => !t.parent && t.remoteGateway && t.remoteGateway !== '0.0.0.0');
@@ -21,10 +35,6 @@ export function MonVpn() {
 
   return (
     <>
-      <div className="page-head">
-        <div><h2>VPN İzleme</h2><p className="muted">IPsec ve SSL-VPN bağlantılarının anlık durumu. Xenon VPN bağlantılarını başlatmaz, kesmez veya değiştirmez.</p></div>
-        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>{picker}<Hours hours={hours} set={setHours} /></div>
-      </div>
       <Card title={`Site-to-site IPsec tünelleri (${site.filter((t) => t.up).length}/${site.length} açık)`}>
         {s?.unsupported?.ipsec ? <div className="error">IPsec tünel bilgisi alınamadı: {s.unsupported.ipsec} API kullanıcısının profilinde <b>VPN: Read</b> yetkisi olmalı.</div>
           : site.length === 0 ? <Empty text="Site-to-site tünel yok." /> : <TunnelTable rows={site} />}

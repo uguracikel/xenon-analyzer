@@ -3,10 +3,13 @@ import type { Dashboard as D } from '../api';
 import { useApi } from '../hooks';
 import { Card, Chart, ErrorBox, Loading, RangePicker, Stat, TopList } from '../components/all';
 import type { Nav } from '../App';
+import { useDeviceSelection } from '../deviceSelection';
+import { qs } from '../api';
 
 export function Dashboard({ nav }: { nav: Nav }) {
   const [hours, setHours] = useState(24);
-  const { data, error } = useApi<D>(`/api/dashboard?hours=${hours}`, 30_000);
+  const sel = useDeviceSelection();
+  const { data, error } = useApi<D>(`/api/dashboard${qs({ hours, device: sel.logDevices })}`, 30_000);
 
   const timeline = useMemo(() => {
     if (!data) return null;
@@ -42,8 +45,8 @@ export function Dashboard({ nav }: { nav: Nav }) {
   return (
     <>
       <div className="page-head">
-        <h2>Genel Bakış</h2>
-        <RangePicker hours={hours} onChange={setHours} />
+        <h2>Güvenlik Özeti</h2>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>{sel.picker}<RangePicker hours={hours} onChange={setHours} /></div>
       </div>
 
       <div className="stats">

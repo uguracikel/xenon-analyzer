@@ -82,7 +82,7 @@ const CONFIGS: Partial<Record<Page, EventsConfig>> = {
       { key: 'ts', label: 'Zaman' }, { key: 'eventKind', label: 'Olay' }, { key: 'srcIp', label: 'Uzak IP', className: 'mono' },
       { key: 'srcCountry', label: 'Ülke' }, { key: 'user', label: 'Kullanıcı' }, { key: 'status', label: 'Durum' }, { key: 'summary', label: 'Ayrıntı' },
     ],
-    tops: [{ field: 'remip', label: 'Uzak IP' }, { field: 'user', label: 'Kullanıcı' }, { field: 'action', label: 'Aksiyon' }],
+    tops: [{ field: 'remip', label: 'Uzak IP' }, { field: 'who', label: 'Kullanıcı / bilgisayar' }, { field: 'action', label: 'Aksiyon' }],
   },
   web: {
     title: 'Web Kullanımı',
@@ -92,7 +92,7 @@ const CONFIGS: Partial<Record<Page, EventsConfig>> = {
       { key: 'ts', label: 'Zaman' }, { key: 'user', label: 'Kullanıcı' }, { key: 'srcIp', label: 'Kaynak', className: 'mono' },
       { key: 'hostname', label: 'Site' }, { key: 'catDesc', label: 'Kategori' }, { key: 'action', label: 'Aksiyon' },
     ],
-    tops: [{ field: 'hostname', label: 'Site' }, { field: 'catdesc', label: 'Kategori' }, { field: 'user', label: 'Kullanıcı' }],
+    tops: [{ field: 'hostname', label: 'Site' }, { field: 'catdesc', label: 'Kategori' }, { field: 'who', label: 'Kullanıcı / bilgisayar' }],
   },
   explorer: { title: 'Syslog', description: 'FortiGate syslog kayıtlarında arama, filtreleme ve tarih aralığı.' },
   security: {

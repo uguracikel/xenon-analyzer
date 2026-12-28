@@ -1,8 +1,9 @@
+import { useDeviceSelection } from '../../deviceSelection';
 import { useMemo, useState } from 'react';
 import { Card, Chart, Loading } from '../../components/all';
 import { useApi } from '../../hooks';
 import { ago, bps, bytes, num } from '../../format';
-import { Hours, NoDevice, lineOption, useDevice, type Series } from './common';
+import { Hours, NoDevice, lineOption, type Series, DeviceSections, type Overview } from './common';
 
 export interface Iface {
   name: string; alias?: string; ip?: string; role?: string; type?: string; adminUp?: boolean | null; link?: boolean | null; speedMbps?: number | null;
@@ -15,8 +16,23 @@ export interface Tunnel { name: string; remoteGateway?: string; type?: string; u
 export interface SslUser { user: string; remoteHost?: string; loginTime?: string | null; durationSeconds?: number | null; rxBytes?: number | null; txBytes?: number | null }
 
 export function WanLan() {
-  const [devices, id, picker] = useDevice();
+  const sel = useDeviceSelection();
   const [hours, setHours] = useState(24);
+  if (!sel.devices) return <Loading />;
+  if (sel.devices.length === 0) return <Card><NoDevice /></Card>;
+  return (
+    <>
+      <div className="page-head">
+        <div><h2>WAN / LAN</h2><p className="muted">Arayüz durumları ve trafik. Oranlar ardışık yoklamalardaki sayaç farkından hesaplanır.</p></div>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>{sel.picker}<Hours hours={hours} set={setHours} /></div>
+      </div>
+      <DeviceSections selected={sel.selected} render={(d) => <WanLanBody key={d.id} id={d.id} dev={d} hours={hours} />} />
+    </>
+  );
+}
+
+function WanLanBody({ id, dev, hours }: { id: number; dev: Overview; hours: number }) {
+  void dev;
   const st = useApi<StateResp>(id ? `/api/monitoring/${id}/state` : null, 30_000);
   const ifs = st.data?.state?.interfaces ?? [];
   const wans = ifs.filter((i) => i.role === 'wan');
@@ -34,15 +50,9 @@ export function WanLan() {
   const ifOpt = useMemo(() => ifSeries.data && lineOption(ifSeries.data, names(ifSeries.data), hours, '', bps), [ifSeries.data, hours]);
   const lossOpt = useMemo(() => loss.data && lineOption(loss.data, names(loss.data), hours), [loss.data, hours]);
 
-  if (!devices) return <Loading />;
-  if (devices.length === 0) return <Card><NoDevice /></Card>;
 
   return (
     <>
-      <div className="page-head">
-        <div><h2>WAN / LAN</h2><p className="muted">Arayüz durumları ve trafik. Oranlar ardışık yoklamalardaki sayaç farkından hesaplanır.</p></div>
-        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>{picker}<Hours hours={hours} set={setHours} /></div>
-      </div>
 
       <Card title="WAN bağlantıları">
         {wans.length === 0 ? <div className="empty">WAN rolünde arayüz bulunamadı (FortiGate'te arayüz rolünü "WAN" olarak ayarlayın).</div> : (

@@ -39,7 +39,9 @@ public sealed class TrafficQuery
         var f = from.ToUnixTimeMilliseconds();
         var t = to.ToUnixTimeMilliseconds();
         var cat = (int)LogCategory.TrafficForward;
-        var devFilter = string.IsNullOrWhiteSpace(device) ? "" : " AND (device = @dev OR devname = @dev)";
+        var devs = (device ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct().Take(50).ToArray();
+        var devList = string.Join(",", devs.Select((_, i) => "@dev" + i));
+        var devFilter = devs.Length == 0 ? "" : $" AND (device IN ({devList}) OR devname IN ({devList}))";
         var where = $"category = {cat} AND ts >= @f AND ts < @t{devFilter}";
 
         async Task<List<TrafficTop>> Top(string keyExpr, string? extraExpr = null, int limit = 15)
@@ -65,7 +67,7 @@ public sealed class TrafficQuery
         {
             Database.AddParam(cmd, "@f", f);
             Database.AddParam(cmd, "@t", t);
-            if (devFilter.Length > 0) Database.AddParam(cmd, "@dev", device!.Trim());
+            for (var i = 0; i < devs.Length; i++) Database.AddParam(cmd, "@dev" + i, devs[i]);
         }
 
         long sessions, sent, rcvd;
@@ -99,12 +101,13 @@ public sealed class TrafficQuery
 
         return new TrafficSummary(
             sessions, sent, rcvd, timeline,
-            await Top("srcip", "MAX(usr)").ConfigureAwait(false),
+            await Top("srcip", "COALESCE(MAX(usr), MAX(srcname))").ConfigureAwait(false),
             await Top("COALESCE(hostname, dstip)", "MAX(dstcountry)").ConfigureAwait(false),
             await Top("CAST(dstport AS TEXT)", "MAX(service)").ConfigureAwait(false),
             await Top("CASE proto WHEN 6 THEN 'TCP' WHEN 17 THEN 'UDP' WHEN 1 THEN 'ICMP' ELSE 'IP/' || proto END").ConfigureAwait(false),
             await Top("app", "MAX(appcat)").ConfigureAwait(false),
             await Top("srcintf || ' → ' || dstintf").ConfigureAwait(false),
-            await Top("usr").ConfigureAwait(false));
+            // Kimlik doğrulama yoksa kullanıcı yerine bilgisayar adı; "extra" sütunu hangisi olduğunu söyler
+            await Top("COALESCE(NULLIF(usr, ''), srcname)", "CASE WHEN MAX(usr) IS NOT NULL THEN 'Kullanıcı' ELSE 'Bilgisayar' END").ConfigureAwait(false));
     }
 }

@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { useApi } from '../../hooks';
 
 export interface Overview {
-  id: number; name: string; host: string; model?: string; version?: string; serial?: string; hostname?: string;
+  id: number; name: string; host: string; syslogSource?: string; model?: string; version?: string; serial?: string; hostname?: string;
   notReady?: string | null; monitorEnabled: boolean; online?: boolean | null; lastSuccess?: string | null; lastError?: string | null;
   cpu?: number | null; mem?: number | null; disk?: number | null; sessions?: number | null; setupRate?: number | null; uptime?: number | null;
   tempMax?: number | null; haMode?: string | null; haMembers?: number | null; wanUp: number; wanTotal: number; vpnUp: number; vpnTotal: number;
@@ -87,3 +87,21 @@ export function lineOption(series: Series, names: Record<string, string>, hours:
     }),
   };
 }
+
+/** Seçili her cihaz için içeriği çizer; birden fazla cihazda her bölümün başına cihaz adı konur. */
+export function DeviceSections({ selected, render }: { selected: Overview[]; render: (d: Overview) => ReactNode }) {
+  if (selected.length === 1) return <>{render(selected[0])}</>;
+  return (
+    <>
+      {selected.map((d) => (
+        <section key={d.id} className="dev-section">
+          <h3 className="dev-title">🛡 {d.name} <span className="mono muted small">{d.host}</span></h3>
+          {render(d)}
+        </section>
+      ))}
+    </>
+  );
+}
+
+/** Bir cihazın syslog kayıtlarını seçen "device" parametresi. */
+export const logDevicesOf = (d: Overview) => Array.from(new Set([d.syslogSource || d.host, d.hostname].filter(Boolean) as string[])).join(',');

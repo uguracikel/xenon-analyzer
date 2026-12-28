@@ -1,15 +1,31 @@
+import { useDeviceSelection } from '../../deviceSelection';
 import { useMemo, useState } from 'react';
 import { Card, Chart, Loading } from '../../components/all';
 import { useApi } from '../../hooks';
 import { num } from '../../format';
-import { Hours, NoDevice, lineOption, useDevice, type Series } from './common';
+import { Hours, NoDevice, lineOption, type Series, DeviceSections, type Overview } from './common';
 
 interface Period { label: string; current: Stat; previous: Stat }
 interface Stat { avg?: number | null; min?: number | null; max?: number | null; samples: number }
 
 export function CpuRam() {
-  const [devices, id, picker] = useDevice();
+  const sel = useDeviceSelection();
   const [hours, setHours] = useState(24);
+  if (!sel.devices) return <Loading />;
+  if (sel.devices.length === 0) return <Card><NoDevice /></Card>;
+  return (
+    <>
+      <div className="page-head">
+        <div><h2>CPU / RAM</h2><p className="muted">Sistem kaynakları ve oturum sayısı (dakikalık örnekler).</p></div>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>{sel.picker}<Hours hours={hours} set={setHours} /></div>
+      </div>
+      <DeviceSections selected={sel.selected} render={(d) => <CpuRamBody key={d.id} id={d.id} dev={d} hours={hours} />} />
+    </>
+  );
+}
+
+function CpuRamBody({ id, dev, hours }: { id: number; dev: Overview; hours: number }) {
+  void dev;
   const q = id ? `&hours=${hours}&points=300` : '';
   const res = useApi<Series>(id ? `/api/monitoring/${id}/metrics?keys=cpu,mem,disk${q}` : null, 60_000);
   const ses = useApi<Series>(id ? `/api/monitoring/${id}/metrics?keys=sessions,setuprate${q}` : null, 60_000);
@@ -21,15 +37,9 @@ export function CpuRam() {
   const sesOpt = useMemo(() => ses.data && lineOption(ses.data, { sessions: 'Aktif oturum', setuprate: 'Yeni oturum/sn' }, hours), [ses.data, hours]);
   const tempOpt = useMemo(() => temp.data && temp.data['temp.max']?.length ? lineOption(temp.data, { 'temp.max': 'En yüksek sıcaklık °C' }, hours, '°C') : null, [temp.data, hours]);
 
-  if (!devices) return <Loading />;
-  if (devices.length === 0) return <Card><NoDevice /></Card>;
 
   return (
     <>
-      <div className="page-head">
-        <div><h2>CPU / RAM</h2><p className="muted">Sistem kaynakları ve oturum sayısı (dakikalık örnekler).</p></div>
-        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>{picker}<Hours hours={hours} set={setHours} /></div>
-      </div>
       <Card title="CPU, RAM ve disk kullanımı">{resOpt ? <Chart option={resOpt} height={300} /> : <Loading />}</Card>
       <div className="grid2">
         <Card title="Oturumlar">{sesOpt ? <Chart option={sesOpt} height={260} /> : <Loading />}</Card>

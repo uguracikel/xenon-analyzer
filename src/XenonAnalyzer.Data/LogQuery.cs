@@ -44,6 +44,8 @@ public sealed class LogRow
     public string? DstIp { get; init; }
     public int? DstPort { get; init; }
     public string? User { get; init; }
+    public string? SrcName { get; init; }
+    public string? App { get; init; }
     public string? Service { get; init; }
     public string? Attack { get; init; }
     public string? Severity { get; init; }
@@ -63,7 +65,7 @@ public sealed class LogRow
     {
         Id = Id, Ts = Ts, Device = Device, Category = Category, EventKind = EventKind, DevName = DevName, Type = Type,
         Subtype = Subtype, Level = Level, Action = Action, SrcIp = SrcIp, SrcPort = SrcPort, SrcCountry = SrcCountry,
-        DstIp = DstIp, DstPort = DstPort, User = User, Service = Service, Attack = Attack, Severity = Severity, Virus = Virus,
+        DstIp = DstIp, DstPort = DstPort, User = User, SrcName = SrcName, App = App, Service = Service, Attack = Attack, Severity = Severity, Virus = Virus,
         Hostname = Hostname, CatDesc = CatDesc, Msg = Msg, LogDesc = LogDesc, RemIp = RemIp, Status = Status, Reason = Reason,
         SentByte = SentByte, RcvdByte = RcvdByte, Fields = fields,
     };
@@ -83,7 +85,12 @@ public sealed class LogFilter
     public string? User { get; set; }
     public string? Action { get; set; }
     public string? Country { get; set; }
+    /// <summary>Virgülle ayrılmış cihaz listesi (syslog kaynak IP'si, cihaz adı veya seri no).</summary>
     public string? Device { get; set; }
+
+    /// <summary>Tıklanan alana göre birebir filtre: <see cref="Field"/> beyaz listedeki bir alan olmalı.</summary>
+    public string? Field { get; set; }
+    public string? Value { get; set; }
 
     /// <summary>msg, logdesc, attack, virus, hostname, url, usr alanlarında serbest metin araması.</summary>
     public string? Text { get; set; }
@@ -107,20 +114,43 @@ public sealed class LogQuery
         ["dstport"] = "dstport", ["attack"] = "attack", ["virus"] = "virus", ["hostname"] = "hostname",
         ["catdesc"] = "catdesc", ["user"] = "usr", ["app"] = "app", ["action"] = "action", ["service"] = "service",
         ["severity"] = "severity", ["device"] = "device", ["devname"] = "devname", ["remip"] = "remip",
+        ["srcname"] = "srcname", ["appcat"] = "appcat", ["srcintf"] = "srcintf", ["dstintf"] = "dstintf",
+        ["policyid"] = "policyid", ["subtype"] = "subtype", ["level"] = "level",
+        // Kullanıcı adı yoksa bilgisayar adı (kimlik doğrulamasız ağlar için)
+        ["who"] = "COALESCE(NULLIF(usr, ''), srcname)",
     };
 
-    public async Task<DashboardSummary> GetDashboardAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct)
+    private static readonly System.Text.RegularExpressions.Regex SafeDevice = new(@"^[A-Za-z0-9._:\-]{1,64}$");
+
+    /// <summary>
+    /// Özet sorguları için cihaz koşulu. Değerler sıkı biçimde doğrulanır (IP, cihaz adı, seri no karakterleri);
+    /// başka karakter içeren değer reddedilir, bu yüzden metne güvenle gömülebilir.
+    /// </summary>
+    internal static string DeviceClause(string? device)
     {
+        var devs = (device ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct().Take(50).ToArray();
+        if (devs.Length == 0) return "";
+        if (devs.Any(d => !SafeDevice.IsMatch(d))) throw new ArgumentException("Geçersiz cihaz değeri.");
+        var list = string.Join(",", devs.Select(d => "'" + d + "'"));
+        return $" AND (device IN ({list}) OR devname IN ({list}))";
+    }
+
+    /// <summary>Beyaz listedeki alanın SQL ifadesi (yoksa null).</summary>
+    public static string? FieldExpression(string field) => GroupableColumns.TryGetValue(field, out var c) ? c : null;
+
+    public async Task<DashboardSummary> GetDashboardAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct, string? device = null)
+    {
+        var dev = DeviceClause(device);
         await using var conn = await _db.OpenAsync(ct).ConfigureAwait(false);
         var f = from.ToUnixTimeMilliseconds();
         var t = to.ToUnixTimeMilliseconds();
 
-        var total = await CountAsync(conn, "SELECT COUNT(*) FROM logs WHERE ts >= @f AND ts < @t;", f, t, ct).ConfigureAwait(false);
+        var total = await CountAsync(conn, $"SELECT COUNT(*) FROM logs WHERE ts >= @f AND ts < @t{dev};", f, t, ct).ConfigureAwait(false);
 
         var kinds = new Dictionary<SecurityEventKind, long>();
         await using (var cmd = conn.CreateCommand())
         {
-            cmd.CommandText = "SELECT event_kind, COUNT(*) FROM logs WHERE event_kind <> 0 AND ts >= @f AND ts < @t GROUP BY event_kind;";
+            cmd.CommandText = $"SELECT event_kind, COUNT(*) FROM logs WHERE event_kind <> 0 AND ts >= @f AND ts < @t{dev} GROUP BY event_kind;";
             Database.AddParam(cmd, "@f", f);
             Database.AddParam(cmd, "@t", t);
             await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
@@ -131,19 +161,19 @@ public sealed class LogQuery
         }
 
         var bucketMs = ChooseBucket(to - from);
-        var timeline = await TimelineAsync(conn, f, t, bucketMs, null, ct).ConfigureAwait(false);
+        var timeline = await TimelineAsync(conn, f, t, bucketMs, null, ct, dev).ConfigureAwait(false);
         var attackKinds = new[] { SecurityEventKind.IpsAttack, SecurityEventKind.AdminLoginFailed, SecurityEventKind.VpnLoginFailed, SecurityEventKind.VirusDetected };
-        var attackTimeline = await TimelineAsync(conn, f, t, bucketMs, attackKinds, ct).ConfigureAwait(false);
+        var attackTimeline = await TimelineAsync(conn, f, t, bucketMs, attackKinds, ct, dev).ConfigureAwait(false);
 
         var hostile = "event_kind IN (" + string.Join(",", new[]
         {
             SecurityEventKind.IpsAttack, SecurityEventKind.AdminLoginFailed, SecurityEventKind.VpnLoginFailed, SecurityEventKind.LocalDenied,
         }.Select(k => (int)k)) + ")";
 
-        var topAttackers = await TopAsync(conn, $"SELECT COALESCE(srcip, remip) AS k, COUNT(*) c, MAX(srccountry) FROM logs WHERE {hostile} AND ts >= @f AND ts < @t AND COALESCE(srcip, remip) IS NOT NULL GROUP BY k ORDER BY c DESC LIMIT 10;", f, t, ct).ConfigureAwait(false);
-        var topCountries = await TopAsync(conn, $"SELECT srccountry, COUNT(*) c, NULL FROM logs WHERE {hostile} AND ts >= @f AND ts < @t AND srccountry IS NOT NULL AND srccountry <> 'Reserved' GROUP BY srccountry ORDER BY c DESC LIMIT 15;", f, t, ct).ConfigureAwait(false);
-        var topAttacks = await TopAsync(conn, $"SELECT attack, COUNT(*) c, MAX(severity) FROM logs WHERE event_kind = {(int)SecurityEventKind.IpsAttack} AND ts >= @f AND ts < @t AND attack IS NOT NULL GROUP BY attack ORDER BY c DESC LIMIT 10;", f, t, ct).ConfigureAwait(false);
-        var topPorts = await TopAsync(conn, $"SELECT CAST(dstport AS TEXT), COUNT(*) c, MAX(service) FROM logs WHERE event_kind = {(int)SecurityEventKind.LocalDenied} AND ts >= @f AND ts < @t AND dstport IS NOT NULL GROUP BY dstport ORDER BY c DESC LIMIT 10;", f, t, ct).ConfigureAwait(false);
+        var topAttackers = await TopAsync(conn, $"SELECT COALESCE(srcip, remip) AS k, COUNT(*) c, MAX(srccountry) FROM logs WHERE {hostile} AND ts >= @f AND ts < @t{dev} AND COALESCE(srcip, remip) IS NOT NULL GROUP BY k ORDER BY c DESC LIMIT 10;", f, t, ct).ConfigureAwait(false);
+        var topCountries = await TopAsync(conn, $"SELECT srccountry, COUNT(*) c, NULL FROM logs WHERE {hostile} AND ts >= @f AND ts < @t{dev} AND srccountry IS NOT NULL AND srccountry <> 'Reserved' GROUP BY srccountry ORDER BY c DESC LIMIT 15;", f, t, ct).ConfigureAwait(false);
+        var topAttacks = await TopAsync(conn, $"SELECT attack, COUNT(*) c, MAX(severity) FROM logs WHERE event_kind = {(int)SecurityEventKind.IpsAttack} AND ts >= @f AND ts < @t{dev} AND attack IS NOT NULL GROUP BY attack ORDER BY c DESC LIMIT 10;", f, t, ct).ConfigureAwait(false);
+        var topPorts = await TopAsync(conn, $"SELECT CAST(dstport AS TEXT), COUNT(*) c, MAX(service) FROM logs WHERE event_kind = {(int)SecurityEventKind.LocalDenied} AND ts >= @f AND ts < @t{dev} AND dstport IS NOT NULL GROUP BY dstport ORDER BY c DESC LIMIT 10;", f, t, ct).ConfigureAwait(false);
 
         long K(SecurityEventKind k) => kinds.GetValueOrDefault(k);
 
@@ -200,7 +230,7 @@ public sealed class LogQuery
         cmd.CommandText = $"""
             SELECT id, ts, device, category, event_kind, devname, type, subtype, level, action,
                    srcip, srcport, srccountry, dstip, dstport, usr, service, attack, severity, virus,
-                   hostname, catdesc, msg, logdesc, remip, status, reason, sentbyte, rcvdbyte
+                   hostname, catdesc, msg, logdesc, remip, status, reason, sentbyte, rcvdbyte, srcname, app
             FROM logs {where}
             ORDER BY ts DESC, id DESC
             LIMIT @limit OFFSET @offset;
@@ -224,6 +254,7 @@ public sealed class LogQuery
                 User = S(r, 15), Service = S(r, 16), Attack = S(r, 17), Severity = S(r, 18), Virus = S(r, 19),
                 Hostname = S(r, 20), CatDesc = S(r, 21), Msg = S(r, 22), LogDesc = S(r, 23), RemIp = S(r, 24),
                 Status = S(r, 25), Reason = S(r, 26), SentByte = L(r, 27), RcvdByte = L(r, 28),
+                SrcName = S(r, 29), App = S(r, 30),
             });
         }
         await r.DisposeAsync().ConfigureAwait(false);
@@ -267,6 +298,7 @@ public sealed class LogQuery
         {
             var col = Schema.LogColumns[i];
             var key = col switch { "usr" => "user", "grp" => "group", _ => col };
+            if (col is "srcname") continue;
             if (excluded.Contains(key) && !r.IsDBNull(i))
             {
                 result[key] = Convert.ToString(r.GetValue(i), System.Globalization.CultureInfo.InvariantCulture)!;
@@ -326,12 +358,28 @@ public sealed class LogQuery
         if (!string.IsNullOrWhiteSpace(f.User)) { parts.Add("usr = @usr"); Database.AddParam(cmd, "@usr", f.User.Trim()); }
         if (!string.IsNullOrWhiteSpace(f.Action)) { parts.Add("action = @action"); Database.AddParam(cmd, "@action", f.Action.Trim()); }
         if (!string.IsNullOrWhiteSpace(f.Country)) { parts.Add("srccountry = @country"); Database.AddParam(cmd, "@country", f.Country.Trim()); }
-        if (!string.IsNullOrWhiteSpace(f.Device)) { parts.Add("(device = @device OR devname = @device OR devid = @device)"); Database.AddParam(cmd, "@device", f.Device.Trim()); }
+        if (!string.IsNullOrWhiteSpace(f.Device))
+        {
+            var devs = f.Device.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct().Take(50).ToArray();
+            if (devs.Length > 0)
+            {
+                var names = new List<string>();
+                for (var i = 0; i < devs.Length; i++) { names.Add("@dev" + i); Database.AddParam(cmd, "@dev" + i, devs[i]); }
+                var list = string.Join(",", names);
+                parts.Add($"(device IN ({list}) OR devname IN ({list}) OR devid IN ({list}))");
+            }
+        }
+        if (!string.IsNullOrWhiteSpace(f.Field) && f.Value is not null)
+        {
+            if (!GroupableColumns.TryGetValue(f.Field, out var fcol)) throw new ArgumentException($"Filtrelenemeyen alan: {f.Field}");
+            parts.Add($"{fcol} = @fv");
+            Database.AddParam(cmd, "@fv", f.Value);
+        }
 
         if (!string.IsNullOrWhiteSpace(f.Text))
         {
             var like = "%" + EscapeLike(f.Text.Trim()) + "%";
-            parts.Add("(msg LIKE @q ESCAPE '\\' OR logdesc LIKE @q ESCAPE '\\' OR attack LIKE @q ESCAPE '\\' OR virus LIKE @q ESCAPE '\\' OR hostname LIKE @q ESCAPE '\\' OR url LIKE @q ESCAPE '\\' OR usr LIKE @q ESCAPE '\\')");
+            parts.Add("(msg LIKE @q ESCAPE '\\' OR logdesc LIKE @q ESCAPE '\\' OR attack LIKE @q ESCAPE '\\' OR virus LIKE @q ESCAPE '\\' OR hostname LIKE @q ESCAPE '\\' OR url LIKE @q ESCAPE '\\' OR usr LIKE @q ESCAPE '\\' OR catdesc LIKE @q ESCAPE '\\' OR app LIKE @q ESCAPE '\\' OR srcname LIKE @q ESCAPE '\\')");
             Database.AddParam(cmd, "@q", like);
         }
 
@@ -358,11 +406,11 @@ public sealed class LogQuery
         _ => 24 * 60 * 60_000L,         // 1 gün
     };
 
-    private static async Task<IReadOnlyList<TimeBucket>> TimelineAsync(DbConnection conn, long f, long t, long bucket, SecurityEventKind[]? kinds, CancellationToken ct)
+    private static async Task<IReadOnlyList<TimeBucket>> TimelineAsync(DbConnection conn, long f, long t, long bucket, SecurityEventKind[]? kinds, CancellationToken ct, string dev = "")
     {
         await using var cmd = conn.CreateCommand();
         var kindFilter = kinds is null ? "" : $" AND event_kind IN ({string.Join(",", kinds.Select(k => (int)k))})";
-        cmd.CommandText = $"SELECT (ts / @b) * @b AS bucket, COUNT(*) FROM logs WHERE ts >= @f AND ts < @t{kindFilter} GROUP BY bucket ORDER BY bucket;";
+        cmd.CommandText = $"SELECT (ts / @b) * @b AS bucket, COUNT(*) FROM logs WHERE ts >= @f AND ts < @t{kindFilter}{dev} GROUP BY bucket ORDER BY bucket;";
         Database.AddParam(cmd, "@b", bucket);
         Database.AddParam(cmd, "@f", f);
         Database.AddParam(cmd, "@t", t);

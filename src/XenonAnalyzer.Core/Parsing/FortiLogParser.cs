@@ -201,7 +201,9 @@ public sealed class FortiLogParser
         e.Proto = Int(f, "proto");
         e.App = Str(f, "app");
         e.AppCat = Str(f, "appcat");
-        e.User = Str(f, "user");
+        // Kimlik doğrulamalı kural yoksa FortiGate "user" yerine yalnızca "unauthuser" (pasif tanıma) yazar.
+        e.User = Str(f, "user") ?? Str(f, "unauthuser");
+        e.SrcName = Str(f, "srcname");
         e.Group = Str(f, "group");
         e.SentByte = Long(f, "sentbyte");
         e.RcvdByte = Long(f, "rcvdbyte");

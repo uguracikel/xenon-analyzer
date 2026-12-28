@@ -1,20 +1,21 @@
-import { Card, ErrorBox, Loading } from '../../components/all';
-import { useApi } from '../../hooks';
+import { Card, Loading } from '../../components/all';
+import { useDeviceSelection } from '../../deviceSelection';
 import { ago, duration, num } from '../../format';
 import { Gauge, NoDevice, StatusPill, type Overview as O } from './common';
 
 export function FgOverview() {
-  const { data, error } = useApi<O[]>('/api/monitoring/overview', 15_000);
-  if (error) return <ErrorBox error={error} />;
-  if (!data) return <Loading />;
+  const sel = useDeviceSelection();
+  if (!sel.devices) return <Loading />;
+  const data: O[] = sel.selected;
 
   return (
     <>
       <div className="page-head">
         <div>
           <h2>FortiGate Monitoring — Genel Bakış</h2>
-          <p className="muted">Tüm cihazların sağlık durumu. Veriler salt okunur REST API ile toplanır; Xenon FortiGate'e hiçbir koşulda yazmaz.</p>
+          <p className="muted">Cihazların sağlık durumu. Veriler salt okunur REST API ile toplanır; Xenon FortiGate'e hiçbir koşulda yazmaz.</p>
         </div>
+        {sel.picker}
       </div>
       {data.length === 0 ? <Card><NoDevice /></Card> : (
         <>

@@ -116,6 +116,7 @@ public sealed class LogWriter : ILogSink, IParseErrorSink, IAsyncDisposable
         e.Attack, e.AttackId, e.Severity, e.Virus, e.Url, e.Hostname, e.CatDesc, e.Msg, e.LogDesc,
         e.RemIp, e.TunnelType, e.TunnelId, e.Status, e.Reason,
         SerializeExtraFields(e),
+        e.SrcName,
     ];
 
     /// <summary>

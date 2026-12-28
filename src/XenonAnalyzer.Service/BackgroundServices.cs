@@ -91,6 +91,24 @@ public sealed class RetentionHostedService : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        // Eski loglarda bilgisayar adı / pasif kullanıcı adını arka planda doldur (v0.5.0)
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(20), stoppingToken).ConfigureAwait(false);
+            var steps = 0;
+            while (await _retention.BackfillSrcNameStepAsync(20_000, stoppingToken).ConfigureAwait(false))
+            {
+                steps++;
+                await Task.Delay(200, stoppingToken).ConfigureAwait(false);
+            }
+            if (steps > 0) _logger.LogInformation("Eski loglarda bilgisayar adları dolduruldu ({Steps} adım).", steps);
+        }
+        catch (OperationCanceledException) { return; }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Bilgisayar adı doldurma görevi tamamlanamadı; yeni loglar etkilenmez.");
+        }
+
         var delay = TimeSpan.FromMinutes(5);
         while (!stoppingToken.IsCancellationRequested)
         {

@@ -3,6 +3,8 @@ import { Card, Chart, Empty, ErrorBox, Loading } from '../components/all';
 import { useApi } from '../hooks';
 import { bytes, num } from '../format';
 import { Hours, timeLabel } from './monitoring/common';
+import { useDeviceSelection } from '../deviceSelection';
+import { qs } from '../api';
 
 export interface TrafficTop { key: string; sent: number; received: number; sessions: number; extra?: string | null; total: number }
 export interface TrafficSummary {
@@ -14,7 +16,8 @@ export interface TrafficSummary {
 
 export function Traffic() {
   const [hours, setHours] = useState(24);
-  const { data, error } = useApi<TrafficSummary>(`/api/traffic?hours=${hours}`, 60_000);
+  const sel = useDeviceSelection();
+  const { data, error } = useApi<TrafficSummary>(`/api/traffic${qs({ hours, device: sel.logDevices })}`, 60_000);
 
   const tl = useMemo(() => data && {
     tooltip: { trigger: 'axis', valueFormatter: (v: number) => bytes(v) },
@@ -38,7 +41,7 @@ export function Traffic() {
           <h2>Traffic Analyzer</h2>
           <p className="muted">FortiGate'in "traffic/forward" syslog kayıtlarından (oturum kapanışında raporlanan bayt değerleri). Kaynakta olmayan veri gösterilmez.</p>
         </div>
-        <Hours hours={hours} set={setHours} />
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>{sel.picker}<Hours hours={hours} set={setHours} /></div>
       </div>
       <div className="stats">
         <div className="stat info"><span className="stat-value">{bytes(data.sent + data.received)}</span><span className="stat-label">Toplam trafik</span></div>
@@ -50,8 +53,8 @@ export function Traffic() {
         {data.sessions === 0 ? <Empty text="Bu aralıkta trafik logu yok. FortiGate'te 'forward-traffic' syslog filtresinin açık olduğundan emin olun." /> : tl && <Chart option={tl} height={280} />}
       </Card>
       <div className="grid3">
-        <TopCard title="En çok trafik yapan IP'ler" items={data.topSources} keyLabel="Kaynak IP" extra="Kullanıcı" />
-        <TopCard title="En çok trafik yapan kullanıcılar" items={data.topUsers} keyLabel="Kullanıcı" />
+        <TopCard title="En çok trafik yapan IP'ler" items={data.topSources} keyLabel="Kaynak IP" extra="Kullanıcı / PC" />
+        <TopCard title="En çok trafik yapan kullanıcılar / bilgisayarlar" items={data.topUsers} keyLabel="Kullanıcı / bilgisayar" extra="Tür" />
         <TopCard title="En çok gidilen hedefler" items={data.topDestinations} keyLabel="Hedef" extra="Ülke" />
         <TopCard title="Port bazlı trafik" items={data.topPorts} keyLabel="Port" extra="Servis" />
         <TopCard title="Protokol bazlı trafik" items={data.topProtocols} keyLabel="Protokol" />

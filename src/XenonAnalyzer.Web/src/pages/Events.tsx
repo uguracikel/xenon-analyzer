@@ -4,6 +4,7 @@ import { useApi } from '../hooks';
 import { Card, Drawer, ErrorBox, Loading, LogTable, RangePicker, TopList, type Column } from '../components/all';
 import { num, KIND_LABELS, CATEGORY_LABELS } from '../format';
 import type { Nav, NavParams } from '../App';
+import { useDeviceSelection } from '../deviceSelection';
 
 export interface EventsConfig {
   title: string;
@@ -27,7 +28,10 @@ export function Events({ config, params, nav }: { config: EventsConfig; params: 
     dstPort: params.dstPort ?? '',
     kind: params.kind ?? config.kind ?? '',
     category: params.category ?? config.category ?? '',
+    field: params.field ?? '',
+    value: params.value ?? '',
   });
+  const sel = useDeviceSelection();
   const [draft, setDraft] = useState(filters);
   const [selected, setSelected] = useState<LogRow | null>(null);
 
@@ -36,6 +40,7 @@ export function Events({ config, params, nav }: { config: EventsConfig; params: 
     const f = {
       q: params.q ?? '', srcIp: params.ip ?? params.srcIp ?? '', country: params.country ?? '', user: params.user ?? '',
       dstPort: params.dstPort ?? '', kind: params.kind ?? config.kind ?? '', category: params.category ?? config.category ?? '',
+      field: params.field ?? '', value: params.value ?? '',
     };
     setFilters(f);
     setDraft(f);
@@ -43,7 +48,7 @@ export function Events({ config, params, nav }: { config: EventsConfig; params: 
     if (params.hours) setHours(Number(params.hours));
   }, [config, params]);
 
-  const query = qs({ hours, ...filters, page, pageSize: 100 });
+  const query = qs({ hours, ...filters, device: sel.logDevices, page, pageSize: 100 });
   const { data, error, loading } = useApi<LogPage>(`/api/logs${query}`, 30_000);
 
   async function openRow(r: LogRow) {
@@ -65,19 +70,28 @@ export function Events({ config, params, nav }: { config: EventsConfig; params: 
           <h2>{config.title}</h2>
           {config.description && <p className="muted">{config.description}</p>}
         </div>
-        <RangePicker hours={hours} onChange={(h) => { setHours(h); setPage(1); }} />
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+          {sel.picker}
+          <RangePicker hours={hours} onChange={(h) => { setHours(h); setPage(1); }} />
+        </div>
       </div>
+      {filters.field && (
+        <div className="filter-chips">
+          <span className="chip">{config.tops?.find((t) => t.field === filters.field)?.label ?? filters.field}: <b>{filters.value}</b>
+            <a onClick={() => { const n = { ...filters, field: '', value: '' }; setFilters(n); setDraft(n); setPage(1); }} title="Filtreyi kaldır"> ✕</a></span>
+        </div>
+      )}
 
       {config.tops && config.tops.length > 0 && (
         <div className="grid3">
           {config.tops.map((t) => (
-            <TopCard key={t.field} field={t.field} label={t.label} extraLabel={t.extraLabel} hours={hours} filters={filters} nav={nav} onPick={(v) => {
+            <TopCard key={t.field} field={t.field} label={t.label} extraLabel={t.extraLabel} hours={hours} filters={filters} device={sel.logDevices} nav={nav} onPick={(v) => {
               const next = { ...filters };
               if (t.field === 'srcip' || t.field === 'remip') next.srcIp = v;
               else if (t.field === 'srccountry') next.country = v;
               else if (t.field === 'user') next.user = v;
               else if (t.field === 'dstport') next.dstPort = v;
-              else next.q = v;
+              else { next.field = t.field; next.value = v; }
               setFilters(next); setDraft(next); setPage(1);
             }} />
           ))}
@@ -108,7 +122,7 @@ export function Events({ config, params, nav }: { config: EventsConfig; params: 
               </select>
             )}
             <button className="btn primary" type="submit">Filtrele</button>
-            <button className="btn ghost" type="button" onClick={() => { const f = { q: '', srcIp: '', country: '', user: '', dstPort: '', kind: config.kind ?? '', category: config.category ?? '' }; setDraft(f); setFilters(f); setPage(1); }}>Temizle</button>
+            <button className="btn ghost" type="button" onClick={() => { const f = { q: '', srcIp: '', country: '', user: '', dstPort: '', kind: config.kind ?? '', category: config.category ?? '', field: '', value: '' }; setDraft(f); setFilters(f); setPage(1); }}>Temizle</button>
             <a className="btn ghost" href={`/api/logs${qs({ hours, ...filters, page: 1, pageSize: 1000 })}`} target="_blank" rel="noreferrer">JSON</a>
           </form>
         )}
@@ -129,8 +143,8 @@ export function Events({ config, params, nav }: { config: EventsConfig; params: 
   );
 }
 
-function TopCard({ field, label, extraLabel, hours, filters, onPick }: { field: string; label: string; extraLabel?: string; hours: number; filters: Record<string, string>; nav: Nav; onPick: (v: string) => void }) {
-  const url = useMemo(() => `/api/top/${field}${qs({ hours, kind: filters.kind, category: filters.category, srcIp: filters.srcIp, country: filters.country, user: filters.user, dstPort: filters.dstPort, q: filters.q, limit: 10 })}`, [field, hours, filters]);
+function TopCard({ field, label, extraLabel, hours, filters, device, onPick }: { field: string; label: string; extraLabel?: string; hours: number; filters: Record<string, string>; device?: string; nav: Nav; onPick: (v: string) => void }) {
+  const url = useMemo(() => `/api/top/${field}${qs({ hours, kind: filters.kind, category: filters.category, srcIp: filters.srcIp, country: filters.country, user: filters.user, dstPort: filters.dstPort, q: filters.q, field: filters.field, value: filters.value, device, limit: 10 })}`, [field, hours, filters, device]);
   const { data } = useApi<TopItem[]>(url, 30_000);
   return (
     <Card title={`En çok: ${label}`}>

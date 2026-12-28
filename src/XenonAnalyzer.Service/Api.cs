@@ -119,17 +119,31 @@ public static class Api
             });
         });
 
-        secured.MapGet("/dashboard", async (int? hours, LogQuery q, CancellationToken ct) =>
+        secured.MapGet("/dashboard", async (int? hours, string? device, LogQuery q, CancellationToken ct) =>
         {
             var h = Math.Clamp(hours ?? 24, 1, 24 * 90);
             var to = DateTimeOffset.UtcNow;
-            return Results.Ok(await q.GetDashboardAsync(to.AddHours(-h), to, ct));
+            try
+            {
+                return Results.Ok(await q.GetDashboardAsync(to.AddHours(-h), to, ct, device));
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.Problem(ex.Message, statusCode: 400);
+            }
         });
 
         secured.MapGet("/logs", async ([AsParameters] LogSearchQuery s, LogQuery q, CancellationToken ct) =>
         {
-            var (rows, total) = await q.SearchAsync(s.ToFilter(), ct);
-            return Results.Ok(new { total, page = s.Page ?? 1, rows });
+            try
+            {
+                var (rows, total) = await q.SearchAsync(s.ToFilter(), ct);
+                return Results.Ok(new { total, page = s.Page ?? 1, rows });
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.Problem(ex.Message, statusCode: 400);
+            }
         });
 
         secured.MapGet("/logs/{id:long}", async (long id, LogQuery q, CancellationToken ct) =>
@@ -138,11 +152,12 @@ public static class Api
             return rows.Count == 0 ? Results.NotFound() : Results.Ok(rows[0]);
         });
 
-        secured.MapGet("/top/{field}", async (string field, [AsParameters] LogSearchQuery s, int? limit, LogQuery q, CancellationToken ct) =>
+        // Rota parametresi "groupBy": "field" adı, tıklanan alan filtresiyle (?field=&value=) çakışmasın
+        secured.MapGet("/top/{groupBy}", async (string groupBy, [AsParameters] LogSearchQuery s, int? limit, LogQuery q, CancellationToken ct) =>
         {
             try
             {
-                return Results.Ok(await q.GetTopAsync(field, s.ToFilter(), limit ?? 20, ct));
+                return Results.Ok(await q.GetTopAsync(groupBy, s.ToFilter(), limit ?? 20, ct));
             }
             catch (ArgumentException ex)
             {
@@ -391,7 +406,7 @@ public static class Api
                 var staticVpn = st?.Ipsec.Where(t => !t.IsDialup).ToList() ?? [];
                 result.Add(new
                 {
-                    d.Id, d.Name, d.Host, d.Model, d.Version, d.Serial, d.Hostname,
+                    d.Id, d.Name, d.Host, d.Model, d.Version, d.Serial, d.Hostname, syslogSource = d.EffectiveSyslogSource,
                     notReady = DeviceService.NotReadyReason(d), monitorEnabled = d.MonitorEnabled,
                     online = st?.Online, lastSuccess = st?.LastSuccess, lastError = st?.LastError ?? (d.LastStatus == "ok" ? null : d.LastStatus),
                     cpu = st?.System?.CpuPercent, mem = st?.System?.MemPercent, disk = st?.System?.DiskPercent,
@@ -530,6 +545,8 @@ public sealed class LogSearchQuery
     public string? Country { get; set; }
     public string? Device { get; set; }
     public string? Q { get; set; }
+    public string? Field { get; set; }
+    public string? Value { get; set; }
     public int? Page { get; set; }
     public int? PageSize { get; set; }
     public bool? Fields { get; set; }
@@ -545,6 +562,7 @@ public sealed class LogSearchQuery
             Categories = ParseEnums<LogCategory>(Category),
             EventKinds = ParseEnums<SecurityEventKind>(Kind),
             SrcIp = SrcIp, DstIp = DstIp, DstPort = DstPort, User = User, Action = Action, Country = Country, Device = Device,
+            Field = string.IsNullOrWhiteSpace(Field) ? null : Field, Value = Value,
             Text = Q,
             Page = Page ?? 1,
             PageSize = PageSize ?? 100,
