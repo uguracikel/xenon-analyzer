@@ -60,7 +60,7 @@ Xenon FortiGate'e **hiçbir koşulda yazmaz**: istemci yalnızca `GET` gönderir
 | Tehdit Haritası | Saldırı kaynağı ülkeler (dünya haritası, canlı akış), içeriden zararlı adreslere giden bağlantılar |
 | Keşif ve Davranış | Olay, tehdit, kaynak, hedef, kullanıcı, ülke ve cihaza göre çok sütunlu süzme; kullanıcı/IP davranış paneli (girişler, mesai dışı, uygulamalar, servisler, ülkeler, saatlik etkinlik) |
 | Zafiyetler | FortiOS sürümünü etkileyen CVE'ler (NVD), aktif istismar edilenler (CISA KEV), FortiGuard Outbreak ve PSIRT duyuruları, desteği bitmiş işletim sistemleri |
-| E-posta Güvenliği | FortiGate e-posta filtresi: spam oranı, gönderen/alıcı, e-postada virüs |
+| E-posta Takibi | Trafik loglarından: kim hangi e-posta servisini kullanıyor (Microsoft 365, Gmail, kendi sunucunuz…), gönderilen/alınan veri, port 25'ten doğrudan gönderen cihazlar, şifresiz olabilecek POP3/IMAP. E-posta filtresi açıksa ayrıca ileti listesi (gönderen, alıcı, konu), spam ve virüs |
 | Bilgi Bankası | Uyarı türlerine bağlı müdahale adımları (hazır 14 makale, düzenlenebilir); uyarı ve vaka ekranlarında önerilir |
 | Yönetim | Kullanıcılar ve roller, TOTP iki aşamalı doğrulama, LDAPS / Active Directory (grup → rol), denetim kaydı, yapılandırma yedeği (günlük otomatik), log bütünlüğü (günlük SHA-256 zinciri), başka SIEM'e log iletme (UDP/TCP/TLS) |
 

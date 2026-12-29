@@ -91,7 +91,8 @@ public sealed class LogGenerator
             < 975 => VpnEvent(now),
             < 985 => Virus(now),
             < 990 => SystemPerf(now),
-            < 996 => EmailFilter(now),
+            < 993 => EmailFilter(now),
+            < 996 => MailTraffic(now),
             _ => AdminLoginSuccess(now),
         };
     }
@@ -160,6 +161,21 @@ public sealed class LogGenerator
 
     private static readonly string[] MailFrom = ["fatura@e-fatura-portal.xyz", "noreply@kargo-takip.top", "satis@tedarikci.com.tr", "info@banka-guvenlik.click", "ik@firma.com.tr"];
     private static readonly string[] MailTo = ["muhasebe@firma.com.tr", "satis@firma.com.tr", "ik@firma.com.tr", "bt@firma.com.tr"];
+
+    private static readonly (string Host, int Port, string Service)[] MailServers =
+        [("outlook.office365.com", 443, "HTTPS"), ("smtp.gmail.com", 465, "SMTPS"), ("mail.firma.com.tr", 993, "IMAPS"), ("mail.firma.com.tr", 587, "SMTP"), ("mail.firma.com.tr", 110, "POP3"), ("", 25, "SMTP")];
+
+    public string MailTraffic(DateTimeOffset now)
+    {
+        var (host, port, svc) = Pick(MailServers);
+        var src = LanIp();
+        var last = int.Parse(src[(src.LastIndexOf('.') + 1)..], System.Globalization.CultureInfo.InvariantCulture);
+        var sb = Header(now, "0000000013", "traffic", "forward", "notice");
+        sb.Append($" srcip={src} srcport={_rnd.Next(49152, 65535)} srcintf=\"internal\" srcintfrole=\"lan\" dstip={PublicIp()} dstport={port} dstintf=\"wan1\" dstintfrole=\"wan\" srccountry=\"Reserved\" dstcountry=\"Turkey\"");
+        sb.Append($" sessionid={NextSession()} proto=6 action=\"close\" policyid=1 service=\"{svc}\" duration=12 sentbyte={_rnd.Next(2_000, 3_000_000)} rcvdbyte={_rnd.Next(2_000, 2_000_000)} srcname=\"PC-{last:000}\"");
+        if (host.Length > 0) sb.Append($" hostname=\"{host}\"");
+        return sb.ToString();
+    }
 
     public string EmailFilter(DateTimeOffset now)
     {

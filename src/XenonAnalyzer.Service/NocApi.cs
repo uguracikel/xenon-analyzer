@@ -314,6 +314,20 @@ public static class NocApi
             catch (ArgumentException ex) { return Bad(ex); }
         });
 
+        api.MapGet("/email/traffic", async (int? hours, string? device, MailQuery q, CancellationToken ct) =>
+        {
+            var (from, to) = Range(hours, 24);
+            var bucket = (to - from).TotalHours <= 26 ? 60 * 60_000L : (to - from).TotalDays <= 8 ? 6 * 60 * 60_000L : 24 * 60 * 60_000L;
+            try { return Results.Ok(await q.TrafficAsync(from, to, device, bucket, ct)); }
+            catch (ArgumentException ex) { return Bad(ex); }
+        });
+        api.MapGet("/email/messages", async (int? hours, string? device, string? q, bool? spam, MailQuery mail, CancellationToken ct) =>
+        {
+            var (from, to) = Range(hours, 24);
+            try { return Results.Ok(await mail.MessagesAsync(from, to, device, q, spam ?? false, 200, ct)); }
+            catch (ArgumentException ex) { return Bad(ex); }
+        });
+
         // ============================================================ kişisel panolar
         api.MapGet("/dashboards", async (ClaimsPrincipal user, AlertStore s, CancellationToken ct) =>
             Results.Ok(await JsonSetting.GetAsync<DashboardList>(s, "dash." + U(user)!.ToLowerInvariant(), ct)));

@@ -628,13 +628,15 @@ public sealed class AnalyticsQuery
     public sealed record EmailStats(long Total, long Spam, long Blocked, long Viruses, long MailTraffic, List<Facet> Senders, List<Facet> Recipients,
         List<Facet> Actions, List<EmailPoint> Timeline, List<Facet> VirusNames);
 
+    internal const string SpamExpr = "(lower(COALESCE(json_extract(fields, '$.eventtype'), '')) LIKE '%spam%' OR lower(COALESCE(msg, '')) LIKE '%spam%' OR action IN ('blocked','tagged','discard','reject'))";
+
     /// <summary>FortiGate e-posta filtresi (subtype=emailfilter) ve e-posta protokollerinde yakalanan virüs logları.</summary>
     public async Task<EmailStats> EmailAsync(DateTimeOffset from, DateTimeOffset to, string? device, long bucketMs, CancellationToken ct)
     {
         await using var conn = await _db.OpenAsync(ct).ConfigureAwait(false);
         var dev = LogQuery.DeviceClause(device);
         var w = $"ts >= @f AND ts < @t AND subtype = 'emailfilter'{dev}";
-        const string spamExpr = "(lower(COALESCE(json_extract(fields, '$.eventtype'), '')) LIKE '%spam%' OR lower(COALESCE(msg, '')) LIKE '%spam%' OR action IN ('blocked','tagged','discard','reject'))";
+        const string spamExpr = SpamExpr;
         DbCommand C(string sql)
         {
             var c = conn.CreateCommand();

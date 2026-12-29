@@ -96,6 +96,7 @@ builder.Services.AddSingleton<MonitorStore>();
 builder.Services.AddSingleton<KbStore>();
 builder.Services.AddSingleton<IntegrityStore>();
 builder.Services.AddSingleton<AnalyticsQuery>();
+builder.Services.AddSingleton<MailQuery>();
 builder.Services.AddSingleton<BackupStore>();
 builder.Services.AddSingleton<XenonAnalyzer.Service.Noc.MonitorService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<XenonAnalyzer.Service.Noc.MonitorService>());

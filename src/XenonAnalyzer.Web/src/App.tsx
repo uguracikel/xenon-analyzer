@@ -64,7 +64,7 @@ const MENU: { page: Page; label: string; icon: string; section?: string }[] = [
   { page: 'shadow', label: 'Shadow IT / Yapay Zekâ', icon: '🤖' },
   { page: 'assets', label: 'Varlık Envanteri', icon: '💻' },
   { page: 'vulns', label: 'Zafiyetler', icon: '🩹' },
-  { page: 'email', label: 'E-posta Güvenliği', icon: '✉' },
+  { page: 'email', label: 'E-posta Takibi', icon: '✉' },
   { page: 'playbooks', label: 'Otomasyon', icon: '⚡' },
   { page: 'reports', label: 'Raporlar', icon: '📄' },
   { page: 'kb', label: 'Bilgi Bankası', icon: '📘' },
