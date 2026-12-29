@@ -49,6 +49,25 @@ Yeni uyarılar: tehdit listesi eşleşmesi, korelasyonlar (kaba kuvvet → başa
 
 Xenon FortiGate'e **hiçbir koşulda yazmaz**: istemci yalnızca `GET` gönderir (diğer metotlar kod seviyesinde reddedilir), token yalnızca `Authorization: Bearer` başlığıyla gider, yönlendirmeler izlenmez. Kendinden imzalı sertifikalar otomatik güvenilmez; kullanıcı panelde parmak izini onaylar veya CA yükler. Bağlantı testi API kullanıcısının profilini okur; `super_admin`/`prof_admin` veya herhangi bir `read-write` yetkisi varsa hata verir, Trusted Hosts tanımlı değilse uyarır. Syslog ayarı v0.4.0'dan itibaren panelden yapılmaz, gösterilen CLI komutlarıyla yöneticinin kendisi yapar.
 
+**NOC ve platform** (v0.8.0)
+
+| Sayfa | İçerik |
+|---|---|
+| Panolarım | Kullanıcıya özel gösterge panelleri: kart kütüphanesi (uyarılar, vakalar, cihaz durumu, FortiGate sağlığı, zaman çizelgesi, Top N, ülkeler, Shadow IT, zafiyet, SLA, not), sürükle-bırak, boyutlandırma |
+| Cihaz İzleme | Ping, TCP port, HTTP(S), SNMP v2c (salt okunur GET) ve RTSP (kamera/NVR) kontrolleri; gecikme, erişilebilirlik, kesinti geçmişi; ağ tarama (/24'e kadar) ile kamera/NVR/yazıcı bulma; üst cihaz kapalıyken alt cihaz alarmları bastırılır |
+| Topoloji | FortiGate'ler, aralarındaki site-to-site VPN'ler ve izlenen cihazların bağlantı ağacı, canlı durum renkleri |
+| SLA / Performans | Cihaz erişilebilirlik oranı, kesinti sayısı/süresi, MTTR; vakalarda MTTA/MTTR; uyarı hacmi ve en gürültülü kurallar |
+| Tehdit Haritası | Saldırı kaynağı ülkeler (dünya haritası, canlı akış), içeriden zararlı adreslere giden bağlantılar |
+| Keşif ve Davranış | Olay, tehdit, kaynak, hedef, kullanıcı, ülke ve cihaza göre çok sütunlu süzme; kullanıcı/IP davranış paneli (girişler, mesai dışı, uygulamalar, servisler, ülkeler, saatlik etkinlik) |
+| Zafiyetler | FortiOS sürümünü etkileyen CVE'ler (NVD), aktif istismar edilenler (CISA KEV), FortiGuard Outbreak ve PSIRT duyuruları, desteği bitmiş işletim sistemleri |
+| E-posta Güvenliği | FortiGate e-posta filtresi: spam oranı, gönderen/alıcı, e-postada virüs |
+| Bilgi Bankası | Uyarı türlerine bağlı müdahale adımları (hazır 14 makale, düzenlenebilir); uyarı ve vaka ekranlarında önerilir |
+| Yönetim | Kullanıcılar ve roller, TOTP iki aşamalı doğrulama, LDAPS / Active Directory (grup → rol), denetim kaydı, yapılandırma yedeği (günlük otomatik), log bütünlüğü (günlük SHA-256 zinciri), başka SIEM'e log iletme (UDP/TCP/TLS) |
+
+Bildirim kanallarına **SMS** (HTTP API'li her sağlayıcı: Netgsm, İleti Merkezi, Twilio…) ve **WhatsApp** (Meta Cloud API) eklendi. Otomasyon sayfasında **eskalasyon** (vaka X dakika ele alınmazsa / çözülmezse üst kişiye) ve **otomatik kapatma** (VPN/WAN/cihaz düzelince ilgili vaka çözülür) ayarları var.
+
+Sunucunun internete çıkması gereken adresler (yalnızca HTTPS, isteğe bağlı): services.nvd.nist.gov, www.cisa.gov, filestore.fortinet.com (zafiyetler); tehdit listeleri için önceki sürümde belirtilen adresler; SMS sağlayıcınız ve graph.facebook.com (WhatsApp).
+
 ## Proje yapısı
 
 ```
@@ -142,11 +161,13 @@ Simülatörle ölçülen değerler (gerçek trafikte değişir):
 - [x] 2. Syslog alıcı (UDP/TCP/octet-counting), parser, SQLite yazıcı, saklama görevi
 - [x] 3. Log simülatörü (≈90.000+ log/sn ayrıştırma ölçüldü; hedef 5.000)
 - [x] 4. Web panel: giriş, Genel Bakış, Log Gezgini, Sistem Durumu
-- [~] 5. Analiz sayfaları (Saldırılar, Girişler, Taramalar, VPN, Web hazır; dünya haritası, virüs ve uygulama sayfaları eksik)
+- [x] 5. Analiz sayfaları, dünya tehdit haritası, keşif ve davranış paneli
 - [x] 6. Alarm motoru ve bildirimler: 7 hazır kural (kaba kuvvet, kritik IPS, virüs, yapılandırma değişikliği, cihaz sessiz…), Telegram, e-posta, webhook (Windows masaüstü bildirimi sonraki sürümde)
 - [x] 7. FortiGate izleme (salt okunur REST API): CPU/RAM/disk, WAN/LAN, SD-WAN, VPN, oturum, HA, trafik analizi, izleme alarmları
 - [-] Otomatik engelleme: salt okunur ilkeyle çeliştiği için yapılmayacak
-- [~] 8. Raporlar: yazdırılabilir cihaz raporu hazır; zamanlanmış PDF/Excel, Türkçe/İngilizce sonraki sürümde
+- [x] 8. Raporlar: hazır şablonlar, özel rapor tasarımcısı, zamanlanmış PDF/Excel, Türkçe/İngilizce
 - [x] SOC: vakalar, korelasyon, tehdit istihbaratı, MITRE, otomasyon, anomali, Shadow IT, varlık envanteri, zamanlanmış PDF/Excel raporlar, yapay zekâ asistanı
 - [ ] SNMPv3 ve NetFlow/IPFIX toplayıcı, syslog TLS
-- [ ] 9. Ayarlar sayfası (panelden), kullanıcı yönetimi, TOTP 2FA, PostgreSQL, İngilizce arayüz
+- [x] NOC: cihaz izleme (ping/TCP/HTTP/SNMP/RTSP), topoloji, SLA/MTTR, eskalasyon, bilgi bankası, SMS/WhatsApp
+- [x] Kullanıcı yönetimi, TOTP 2FA, LDAPS, denetim kaydı, yedekleme, log bütünlüğü, log iletme, kişisel panolar, zafiyet takibi
+- [ ] PostgreSQL, İngilizce arayüz, SNMPv3

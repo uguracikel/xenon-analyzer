@@ -19,6 +19,7 @@ const FMT: Record<string, string> = { pdf: 'PDF', xlsx: 'Excel', html: 'HTML' };
 export function Reports({ isAdmin }: { isAdmin: boolean }) {
   const tpl = useApi<{ templates: Template[]; pdfAvailable: boolean }>('/api/reports/templates');
   const files = useApi<FileRec[]>('/api/reports/files', 30_000);
+  const custom = useApi<Custom[]>('/api/reports/custom');
   const sel = useDeviceSelection();
   const [template, setTemplate] = useState('executive');
   const [hours, setHours] = useState(24);
@@ -29,7 +30,8 @@ export function Reports({ isAdmin }: { isAdmin: boolean }) {
 
   if (tpl.error) return <ErrorBox error={tpl.error} />;
   if (!tpl.data) return <Loading />;
-  const t = tpl.data.templates;
+  const base = tpl.data.templates;
+  const t: Template[] = [...base, ...(custom.data ?? []).map((c) => ({ id: 'custom:' + c.id, nameTr: '★ ' + c.name, nameEn: '★ ' + c.name, descriptionTr: 'Özel rapor: ' + c.sections.length + ' bölüm' }))];
 
   const generate = async () => {
     setBusy(true); setMsg(null);
@@ -112,6 +114,7 @@ export function Reports({ isAdmin }: { isAdmin: boolean }) {
         </Card>
       </div>
       <Schedules templates={t} isAdmin={isAdmin} />
+      <CustomDesigner templates={base} list={custom.data ?? []} isAdmin={isAdmin} onSaved={custom.reload} />
     </>
   );
 }
@@ -178,6 +181,71 @@ function Schedules({ templates, isAdmin }: { templates: Template[]; isAdmin: boo
         </div>
       ))}
       <p className="muted small">E-posta, FortiGate Alerts → Bildirimler'deki SMTP ayarlarıyla gönderilir. PDF için sunucuda Microsoft Edge (Windows'ta hazır gelir) kullanılır.</p>
+    </Card>
+  );
+}
+
+interface Custom { id: string; name: string; note?: string | null; sections: string[] }
+
+function CustomDesigner({ templates, list, isAdmin, onSaved }: { templates: Template[]; list: Custom[]; isAdmin: boolean; onSaved: () => void }) {
+  const [edit, setEdit] = useState<Custom | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const [titles, setTitles] = useState<Record<string, string[]>>({});
+  const [msg, setMsg] = useState<string | null>(null);
+  const loadTitles = async (id: string) => {
+    setOpen(open === id ? null : id);
+    if (!titles[id]) { try { const r = await api.get<string[]>(`/api/reports/sections?template=${id}`); setTitles((x) => ({ ...x, [id]: r })); } catch { /* yok */ } }
+  };
+  const save = async (next: Custom[]) => {
+    setMsg(null);
+    try { await api.put('/api/reports/custom', next); setEdit(null); onSaved(); }
+    catch (e) { setMsg(e instanceof Error ? e.message : String(e)); }
+  };
+  const has = (k: string) => edit?.sections.includes(k) ?? false;
+  const toggle = (k: string) => edit && setEdit({ ...edit, sections: has(k) ? edit.sections.filter((x) => x !== k) : [...edit.sections, k] });
+  const label = (k: string) => { const [tid, sec] = k.split(':'); const n = templates.find((x) => x.id === tid)?.nameTr ?? tid; return sec ? `${n} › ${sec}` : `${n} (tümü)`; };
+  return (
+    <Card title="Özel rapor tasarımcısı" actions={isAdmin && !edit && <button className="btn ghost small" type="button" onClick={() => setEdit({ id: Math.random().toString(16).slice(2, 10), name: '', sections: [] })}>+ Özel rapor</button>}>
+      <p className="muted small">Hazır şablonların tümünü veya yalnızca istediğiniz bölümlerini seçip sıralayarak kendi raporunuzu oluşturun. Özel raporlar "Rapor oluştur" ve zamanlanmış raporlarda ★ ile görünür.</p>
+      {!edit ? (list.length === 0 ? <Empty text="Henüz özel rapor yok." /> : (
+        <table className="top"><tbody>{list.map((c) => (
+          <tr key={c.id}><td><b>★ {c.name}</b><div className="muted small">{c.sections.map(label).join(' · ')}</div></td>
+            <td className="right" style={{ whiteSpace: 'nowrap' }}>{isAdmin && <><a onClick={() => setEdit({ ...c })}>düzenle</a> <a className="muted" onClick={() => window.confirm(`"${c.name}" silinsin mi?`) && save(list.filter((x) => x.id !== c.id))}>sil</a></>}</td></tr>))}</tbody></table>
+      )) : (
+        <div className="split">
+          <div className="form">
+            <label>Rapor adı<input value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} placeholder="ör. Aylık yönetim raporu" /></label>
+            <label>Giriş notu (isteğe bağlı)<textarea rows={3} value={edit.note ?? ''} onChange={(e) => setEdit({ ...edit, note: e.target.value })} /></label>
+            <div className="small muted">Seçilen bölümler (sırayla):</div>
+            {edit.sections.length === 0 ? <p className="muted small">Sağdan bölüm seçin.</p> : (
+              <ol className="sec-order">{edit.sections.map((k, i) => (
+                <li key={k}>{label(k)}
+                  <span className="sec-tools">
+                    <a onClick={() => { if (i === 0) return; const s2 = [...edit.sections]; [s2[i - 1], s2[i]] = [s2[i], s2[i - 1]]; setEdit({ ...edit, sections: s2 }); }}>↑</a>
+                    <a onClick={() => { if (i === edit.sections.length - 1) return; const s2 = [...edit.sections]; [s2[i + 1], s2[i]] = [s2[i], s2[i + 1]]; setEdit({ ...edit, sections: s2 }); }}>↓</a>
+                    <a onClick={() => toggle(k)}>✕</a></span></li>))}</ol>
+            )}
+            {msg && <div className="error">{msg}</div>}
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button className="btn primary" type="button" onClick={() => save([...list.filter((x) => x.id !== edit.id), edit])}>Kaydet</button>
+              <button className="btn ghost" type="button" onClick={() => setEdit(null)}>Vazgeç</button>
+            </div>
+          </div>
+          <div className="sec-pick">
+            {templates.map((x) => (
+              <div key={x.id} className="sec-tpl">
+                <div className="sec-tpl-head">
+                  <label className="check"><input type="checkbox" checked={has(x.id)} onChange={() => toggle(x.id)} /> <b>{x.nameTr}</b> (tümü)</label>
+                  <a className="small" onClick={() => loadTitles(x.id)}>{open === x.id ? 'bölümleri gizle' : 'bölüm seç'}</a>
+                </div>
+                {open === x.id && (titles[x.id] ? titles[x.id].map((sec) => (
+                  <label key={sec} className="check small sec-item"><input type="checkbox" checked={has(`${x.id}:${sec}`)} onChange={() => toggle(`${x.id}:${sec}`)} /> {sec}</label>
+                )) : <span className="muted small">Yükleniyor…</span>)}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </Card>
   );
 }

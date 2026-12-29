@@ -14,6 +14,8 @@ public sealed class NotificationSettings
     public TelegramSettings Telegram { get; set; } = new();
     public EmailSettings Email { get; set; } = new();
     public WebhookSettings Webhook { get; set; } = new();
+    public SmsSettings Sms { get; set; } = new();
+    public WhatsAppSettings WhatsApp { get; set; } = new();
 
     /// <summary>Panelde gösterilecek sunucu adresi (bildirimlere bağlantı eklemek için), ör. https://xenon.firma.local:8443</summary>
     public string? PanelUrl { get; set; }
@@ -61,6 +63,36 @@ public sealed class WebhookSettings : ChannelSettings
     public override AlertLevel MinLevel { get; set; } = AlertLevel.Warning;
 }
 
+/// <summary>
+/// HTTP tabanlı SMS ağ geçidi (Netgsm, İleti Merkezi, Twilio vb.). Adres ve gövde şablonlarında {phone} ve {message}
+/// yer tutucuları kullanılır. Adres genelde API anahtarı içerdiği için şifreli saklanır.
+/// </summary>
+public sealed class SmsSettings : ChannelSettings
+{
+    public string? Url { get; set; }
+    /// <summary>GET veya POST</summary>
+    public string Method { get; set; } = "GET";
+    public string? Body { get; set; }
+    public string ContentType { get; set; } = "application/json";
+    /// <summary>İsteğe bağlı Authorization başlığı (ör. "Bearer ...", "Basic ..."). Şifreli saklanır.</summary>
+    public string? AuthHeader { get; set; }
+    /// <summary>Telefon numaraları (virgülle), ör. 905321234567</summary>
+    public string? Recipients { get; set; }
+    public override AlertLevel MinLevel { get; set; } = AlertLevel.Critical;
+}
+
+/// <summary>WhatsApp Business Cloud API (Meta). İşletme tarafından başlatılan mesajlar için onaylı şablon gerekir.</summary>
+public sealed class WhatsAppSettings : ChannelSettings
+{
+    public string? Token { get; set; }
+    public string? PhoneNumberId { get; set; }
+    public string? Recipients { get; set; }
+    /// <summary>Onaylı şablon adı (tek gövde parametresi: alarm metni). Boşsa düz metin gönderilir (yalnızca 24 saatlik pencere içinde iletilir).</summary>
+    public string? TemplateName { get; set; }
+    public string TemplateLang { get; set; } = "tr";
+    public override AlertLevel MinLevel { get; set; } = AlertLevel.Critical;
+}
+
 /// <summary>Bildirim ayarlarını okur/yazar; gizli alanları DataProtection ile şifreler.</summary>
 public sealed class NotificationSettingsStore
 {
@@ -82,6 +114,11 @@ public sealed class NotificationSettingsStore
         var s = JsonSerializer.Deserialize<NotificationSettings>(json, AlertStore.Json) ?? new NotificationSettings();
         s.Telegram.BotToken = Unprotect(s.Telegram.BotToken);
         s.Email.Password = Unprotect(s.Email.Password);
+        s.Sms ??= new SmsSettings();
+        s.WhatsApp ??= new WhatsAppSettings();
+        s.Sms.Url = Unprotect(s.Sms.Url);
+        s.Sms.AuthHeader = Unprotect(s.Sms.AuthHeader);
+        s.WhatsApp.Token = Unprotect(s.WhatsApp.Token);
         return s;
     }
 
@@ -91,6 +128,9 @@ public sealed class NotificationSettingsStore
         var s = await GetAsync(ct).ConfigureAwait(false);
         if (!string.IsNullOrEmpty(s.Telegram.BotToken)) s.Telegram.BotToken = Masked;
         if (!string.IsNullOrEmpty(s.Email.Password)) s.Email.Password = Masked;
+        if (!string.IsNullOrEmpty(s.Sms.Url)) s.Sms.Url = Masked;
+        if (!string.IsNullOrEmpty(s.Sms.AuthHeader)) s.Sms.AuthHeader = Masked;
+        if (!string.IsNullOrEmpty(s.WhatsApp.Token)) s.WhatsApp.Token = Masked;
         return s;
     }
 
@@ -100,6 +140,14 @@ public sealed class NotificationSettingsStore
         var current = await GetAsync(ct).ConfigureAwait(false);
         if (incoming.Telegram.BotToken == Masked) incoming.Telegram.BotToken = current.Telegram.BotToken;
         if (incoming.Email.Password == Masked) incoming.Email.Password = current.Email.Password;
+        incoming.Sms ??= new SmsSettings();
+        incoming.WhatsApp ??= new WhatsAppSettings();
+        if (incoming.Sms.Url == Masked) incoming.Sms.Url = current.Sms.Url;
+        if (incoming.Sms.AuthHeader == Masked) incoming.Sms.AuthHeader = current.Sms.AuthHeader;
+        if (incoming.WhatsApp.Token == Masked) incoming.WhatsApp.Token = current.WhatsApp.Token;
+        if (incoming.Sms.Url is { Length: > 0 } su && (!Uri.TryCreate(su.Replace("{phone}", "0").Replace("{message}", "x"), UriKind.Absolute, out var smsUri) || (smsUri.Scheme != "https" && smsUri.Scheme != "http")))
+            throw new ArgumentException("SMS ağ geçidi adresi http(s) ile başlayan geçerli bir URL olmalı.");
+        if (incoming.Sms.Method is not ("GET" or "POST")) incoming.Sms.Method = "GET";
 
         if (incoming.Webhook.Url is { Length: > 0 } u && (!Uri.TryCreate(u, UriKind.Absolute, out var uri) || (uri.Scheme != "https" && uri.Scheme != "http")))
             throw new ArgumentException("Webhook adresi http(s) ile başlayan geçerli bir URL olmalı.");
@@ -107,6 +155,9 @@ public sealed class NotificationSettingsStore
         var toSave = JsonSerializer.Deserialize<NotificationSettings>(JsonSerializer.Serialize(incoming, AlertStore.Json), AlertStore.Json)!;
         toSave.Telegram.BotToken = Protect(toSave.Telegram.BotToken);
         toSave.Email.Password = Protect(toSave.Email.Password);
+        toSave.Sms.Url = Protect(toSave.Sms.Url);
+        toSave.Sms.AuthHeader = Protect(toSave.Sms.AuthHeader);
+        toSave.WhatsApp.Token = Protect(toSave.WhatsApp.Token);
         await _store.SetSettingAsync(Key, JsonSerializer.Serialize(toSave, AlertStore.Json), ct).ConfigureAwait(false);
     }
 
@@ -169,6 +220,10 @@ public sealed class NotificationService : BackgroundService
             results.Add("email:" + await TryAsync(() => SendEmailAsync(s.Email, a, text, s.PanelUrl, ct)).ConfigureAwait(false));
         if (s.Webhook.Enabled && (force || s.Webhook.Wants(a)))
             results.Add("webhook:" + await TryAsync(() => SendWebhookAsync(s.Webhook, a, text, ct)).ConfigureAwait(false));
+        if (s.Sms.Enabled && (force || s.Sms.Wants(a)))
+            results.Add("sms:" + await TryAsync(() => SendSmsAsync(s.Sms, null, ShortText(a), ct)).ConfigureAwait(false));
+        if (s.WhatsApp.Enabled && (force || s.WhatsApp.Wants(a)))
+            results.Add("whatsapp:" + await TryAsync(() => SendWhatsAppAsync(s.WhatsApp, null, text, ct)).ConfigureAwait(false));
 
         return string.Join(" ", results);
     }
@@ -216,6 +271,84 @@ public sealed class NotificationService : BackgroundService
 
     public Task<string> WebhookToAsync(string url, Alert a, string? panelUrl, CancellationToken ct)
         => TryAsync(() => SendWebhookAsync(new WebhookSettings { Enabled = true, Url = url }, a, Format(a, panelUrl), ct));
+
+    public Task<string> SmsAsync(NotificationSettings s, string? to, Alert a, CancellationToken ct)
+        => TryAsync(() => SendSmsAsync(s.Sms, to, ShortText(a), ct));
+
+    public Task<string> WhatsAppAsync(NotificationSettings s, string? to, Alert a, CancellationToken ct)
+        => TryAsync(() => SendWhatsAppAsync(s.WhatsApp, to, Format(a, s.PanelUrl), ct));
+
+    /// <summary>SMS için kısa metin (emoji ve bağlantı yok, en fazla 320 karakter).</summary>
+    public static string ShortText(Alert a)
+    {
+        var t = $"[Xenon] {a.RuleName}: {a.Message}";
+        return t.Length > 320 ? t[..317] + "..." : t;
+    }
+
+    private static string[] Phones(string? list) => (list ?? "").Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        .Select(p => new string(p.Where(c => char.IsDigit(c) || c == '+').ToArray())).Where(p => p.Length >= 7).Distinct().ToArray();
+
+    private async Task SendSmsAsync(SmsSettings s, string? to, string text, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(s.Url)) throw new InvalidOperationException("SMS ağ geçidi adresi gerekli.");
+        var phones = Phones(string.IsNullOrWhiteSpace(to) ? s.Recipients : to);
+        if (phones.Length == 0) throw new InvalidOperationException("SMS alıcısı (telefon numarası) yok.");
+        var client = _http.CreateClient("notify");
+        foreach (var phone in phones)
+        {
+            var url = s.Url.Replace("{phone}", Uri.EscapeDataString(phone), StringComparison.Ordinal).Replace("{message}", Uri.EscapeDataString(text), StringComparison.Ordinal);
+            using var req = new HttpRequestMessage(s.Method == "POST" ? HttpMethod.Post : HttpMethod.Get, url);
+            if (!string.IsNullOrWhiteSpace(s.AuthHeader)) req.Headers.TryAddWithoutValidation("Authorization", s.AuthHeader.Trim());
+            if (s.Method == "POST")
+            {
+                var json = s.ContentType.Contains("json", StringComparison.OrdinalIgnoreCase);
+                string Esc(string v) => json ? JsonSerializer.Serialize(v)[1..^1] : Uri.EscapeDataString(v);
+                var body = (s.Body ?? "").Replace("{phone}", Esc(phone), StringComparison.Ordinal).Replace("{message}", Esc(text), StringComparison.Ordinal);
+                req.Content = new StringContent(body, System.Text.Encoding.UTF8, s.ContentType);
+            }
+            using var res = await client.SendAsync(req, ct).ConfigureAwait(false);
+            if (!res.IsSuccessStatusCode)
+            {
+                var b = await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                throw new HttpRequestException($"SMS {(int)res.StatusCode}: {(b.Length > 150 ? b[..150] : b)}");
+            }
+        }
+    }
+
+    private async Task SendWhatsAppAsync(WhatsAppSettings w, string? to, string text, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(w.Token) || string.IsNullOrWhiteSpace(w.PhoneNumberId)) throw new InvalidOperationException("WhatsApp erişim anahtarı ve telefon numarası kimliği gerekli.");
+        if (!System.Text.RegularExpressions.Regex.IsMatch(w.PhoneNumberId.Trim(), @"^\d{5,30}$")) throw new InvalidOperationException("Telefon numarası kimliği yalnızca rakamlardan oluşmalı.");
+        var phones = Phones(string.IsNullOrWhiteSpace(to) ? w.Recipients : to).Select(p => p.TrimStart('+')).ToArray();
+        if (phones.Length == 0) throw new InvalidOperationException("WhatsApp alıcısı yok.");
+        var client = _http.CreateClient("notify");
+        var body = text.Length > 1000 ? text[..997] + "..." : text;
+        foreach (var phone in phones)
+        {
+            object payload = string.IsNullOrWhiteSpace(w.TemplateName)
+                ? new { messaging_product = "whatsapp", to = phone, type = "text", text = new { body } }
+                : new
+                {
+                    messaging_product = "whatsapp", to = phone, type = "template",
+                    template = new
+                    {
+                        name = w.TemplateName.Trim(), language = new { code = w.TemplateLang },
+                        components = new[] { new { type = "body", parameters = new[] { new { type = "text", text = body.Replace('\n', ' ') } } } },
+                    },
+                };
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"{WhatsAppBase}/{w.PhoneNumberId.Trim()}/messages") { Content = JsonBody(payload) };
+            req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", w.Token.Trim());
+            using var res = await client.SendAsync(req, ct).ConfigureAwait(false);
+            if (!res.IsSuccessStatusCode)
+            {
+                var b = await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                throw new HttpRequestException($"WhatsApp {(int)res.StatusCode}: {(b.Length > 150 ? b[..150] : b)}");
+            }
+        }
+    }
+
+    /// <summary>Meta Graph API adresi (test için ortam değişkeniyle değiştirilebilir).</summary>
+    internal static string WhatsAppBase { get; set; } = Environment.GetEnvironmentVariable("XENON_WHATSAPP_BASE") ?? "https://graph.facebook.com/v21.0";
 
     /// <summary>Ekli e-posta (raporlar). Hata durumunda istisna fırlatır.</summary>
     public static async Task SendEmailWithAttachmentsAsync(EmailSettings e, string to, string subject, string text, string html,

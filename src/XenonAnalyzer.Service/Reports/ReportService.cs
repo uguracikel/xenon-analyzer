@@ -114,7 +114,7 @@ public sealed class ReportService : BackgroundService
         {
             if (string.IsNullOrWhiteSpace(s.Name)) throw new ArgumentException("Zamanlanmış rapor adı boş olamaz.");
             if (string.IsNullOrWhiteSpace(s.Id)) s.Id = Guid.NewGuid().ToString("N")[..8];
-            if (s.Templates.Length == 0 || s.Templates.Any(t => ReportBuilder.Templates.All(x => x.Id != t))) throw new ArgumentException($"'{s.Name}': geçerli bir rapor şablonu seçin.");
+            if (s.Templates.Length == 0 || s.Templates.Any(t => !t.StartsWith("custom:", StringComparison.Ordinal) && ReportBuilder.Templates.All(x => x.Id != t))) throw new ArgumentException($"'{s.Name}': geçerli bir rapor şablonu seçin.");
             if (s.Formats.Length == 0 || s.Formats.Any(f => f is not ("pdf" or "xlsx" or "html"))) throw new ArgumentException($"'{s.Name}': biçim pdf, xlsx veya html olmalı.");
             if (s.Frequency is not ("daily" or "weekly" or "monthly")) throw new ArgumentException("Sıklık daily, weekly veya monthly olmalı.");
             if (!TimeOnly.TryParseExact(s.Time, "HH:mm", out _)) throw new ArgumentException($"'{s.Name}': saat SS:dd biçiminde olmalı (ör. 08:00).");

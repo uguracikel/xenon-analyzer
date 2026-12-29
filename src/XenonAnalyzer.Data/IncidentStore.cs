@@ -115,7 +115,8 @@ public sealed class IncidentStore
             changes.Add("Açıklama güncellendi");
         }
         if (changes.Count == 0) return true;
-        await Database.ExecAsync(conn, "UPDATE incidents SET updated = @n WHERE id = @id;", ct, null, ("@n", now), ("@id", id)).ConfigureAwait(false);
+        // İlk müdahale (MTTA): vaka "açık" durumundan çıktığında veya birine atandığında
+        await Database.ExecAsync(conn, "UPDATE incidents SET updated = @n, ack_ts = COALESCE(ack_ts, CASE WHEN status <> 'open' OR assignee IS NOT NULL THEN @n END) WHERE id = @id;", ct, null, ("@n", now), ("@id", id)).ConfigureAwait(false);
         await AddNoteAsync(conn, id, user, "status", string.Join(". ", changes) + ".", ct).ConfigureAwait(false);
         return true;
     }
@@ -154,6 +155,89 @@ public sealed class IncidentStore
         var i = Convert.ToInt32(await Database.ScalarAsync(conn, "SELECT COUNT(*) FROM incidents WHERE status = 'investigating';", ct).ConfigureAwait(false));
         var r = Convert.ToInt32(await Database.ScalarAsync(conn, "SELECT COUNT(*) FROM incidents WHERE closed >= @t;", ct, null, ("@t", today)).ConfigureAwait(false));
         return (o, i, r);
+    }
+
+    /// <summary>Eskalasyon için: henüz çözülmemiş vakalar ve eskalasyon durumları.</summary>
+    public async Task<List<(Incident Inc, long? AckTs, int Level, long? EscTs)>> ActiveForEscalationAsync(CancellationToken ct)
+    {
+        var list = await ListAsync("active", null, 1000, ct).ConfigureAwait(false);
+        await using var conn = await _db.OpenAsync(ct).ConfigureAwait(false);
+        var result = new List<(Incident, long?, int, long?)>();
+        foreach (var i in list)
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT ack_ts, esc_level, esc_ts FROM incidents WHERE id = @id;";
+            Database.AddParam(cmd, "@id", i.Id);
+            await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            if (await r.ReadAsync(ct).ConfigureAwait(false))
+                result.Add((i, r.IsDBNull(0) ? null : r.GetInt64(0), r.GetInt32(1), r.IsDBNull(2) ? null : r.GetInt64(2)));
+        }
+        return result;
+    }
+
+    public async Task SetEscalationAsync(long id, int level, string? text, CancellationToken ct)
+    {
+        await using var conn = await _db.OpenAsync(ct).ConfigureAwait(false);
+        await Database.ExecAsync(conn, "UPDATE incidents SET esc_level = @l, esc_ts = @t WHERE id = @id;", ct, null,
+            ("@l", level), ("@t", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()), ("@id", id)).ConfigureAwait(false);
+        if (text is not null) await AddNoteAsync(conn, id, null, "escalation", text, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Durum düzeldiğinde (ör. VPN tekrar açıldı) aynı anahtarlı açık vakaları çözüldü yapar.</summary>
+    public async Task<List<long>> ResolveByKeyAsync(string key, string reason, CancellationToken ct)
+    {
+        await using var conn = await _db.OpenAsync(ct).ConfigureAwait(false);
+        var ids = new List<long>();
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "SELECT id FROM incidents WHERE key = @k AND status IN ('open','investigating');";
+            Database.AddParam(cmd, "@k", key);
+            await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await r.ReadAsync(ct).ConfigureAwait(false)) ids.Add(r.GetInt64(0));
+        }
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        foreach (var id in ids)
+        {
+            await Database.ExecAsync(conn, "UPDATE incidents SET status = 'resolved', closed = @n, updated = @n, ack_ts = COALESCE(ack_ts, @n) WHERE id = @id;", ct, null, ("@n", now), ("@id", id)).ConfigureAwait(false);
+            await AddNoteAsync(conn, id, null, "status", "Durum: Otomatik çözüldü. " + reason, ct).ConfigureAwait(false);
+        }
+        return ids;
+    }
+
+    public sealed record IncidentStats(int Total, int Resolved, double? MttaMinutes, double? MttrMinutes, int Escalated,
+        List<(string Day, int Opened, int Closed)> Daily, List<(int Severity, int Count, double? MttrMinutes)> BySeverity);
+
+    /// <summary>MTTA (ilk müdahale) ve MTTR (çözüm) süreleri, belirtilen aralıkta açılan vakalar için.</summary>
+    public async Task<IncidentStats> StatsAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct)
+    {
+        await using var conn = await _db.OpenAsync(ct).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT created, ack_ts, closed, severity, esc_level FROM incidents WHERE created >= @f AND created < @t;";
+        Database.AddParam(cmd, "@f", from.ToUnixTimeMilliseconds());
+        Database.AddParam(cmd, "@t", to.ToUnixTimeMilliseconds());
+        var rows = new List<(long C, long? A, long? X, int S, int E)>();
+        await using (var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false))
+            while (await r.ReadAsync(ct).ConfigureAwait(false))
+                rows.Add((r.GetInt64(0), r.IsDBNull(1) ? null : r.GetInt64(1), r.IsDBNull(2) ? null : r.GetInt64(2), r.GetInt32(3), r.GetInt32(4)));
+        static double? Avg(IEnumerable<double> v) { var l = v.ToList(); return l.Count == 0 ? null : l.Average(); }
+        var tz = TryTz();
+        string Day(long ms) => TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeMilliseconds(ms), tz).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        var opened = rows.GroupBy(x => Day(x.C)).ToDictionary(g => g.Key, g => g.Count());
+        var closed = rows.Where(x => x.X is not null).GroupBy(x => Day(x.X!.Value)).ToDictionary(g => g.Key, g => g.Count());
+        var days = opened.Keys.Union(closed.Keys).OrderBy(d => d, StringComparer.Ordinal)
+            .Select(d => (d, opened.GetValueOrDefault(d), closed.GetValueOrDefault(d))).ToList();
+        return new IncidentStats(rows.Count, rows.Count(x => x.X is not null),
+            Avg(rows.Where(x => x.A is not null).Select(x => (x.A!.Value - x.C) / 60000.0)),
+            Avg(rows.Where(x => x.X is not null).Select(x => (x.X!.Value - x.C) / 60000.0)),
+            rows.Count(x => x.E > 0), days,
+            rows.GroupBy(x => x.S).OrderByDescending(g => g.Key)
+                .Select(g => (g.Key, g.Count(), Avg(g.Where(x => x.X is not null).Select(x => (x.X!.Value - x.C) / 60000.0)))).ToList());
+    }
+
+    private static TimeZoneInfo TryTz()
+    {
+        try { return TimeZoneInfo.FindSystemTimeZoneById("Europe/Istanbul"); }
+        catch (Exception ex) when (ex is TimeZoneNotFoundException or InvalidTimeZoneException) { return TimeZoneInfo.Local; }
     }
 
     public static string StatusLabel(string s) => s switch

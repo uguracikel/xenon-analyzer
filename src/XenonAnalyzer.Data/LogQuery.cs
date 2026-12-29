@@ -78,6 +78,8 @@ public sealed class LogRow
 public sealed class LogFilter
 {
     public long? Id { get; set; }
+    /// <summary>Belirli kayıtlar (en fazla 500).</summary>
+    public long[]? Ids { get; set; }
     public DateTimeOffset? From { get; set; }
     public DateTimeOffset? To { get; set; }
     public LogCategory[]? Categories { get; set; }
@@ -338,6 +340,7 @@ public sealed class LogQuery
     {
         var parts = new List<string>();
         if (f.Id is not null) { parts.Add("id = @id"); Database.AddParam(cmd, "@id", f.Id.Value); }
+        if (f.Ids is not null) parts.Add(f.Ids.Length == 0 ? "0 = 1" : $"id IN ({string.Join(",", f.Ids.Take(500).Select(i => i.ToString(System.Globalization.CultureInfo.InvariantCulture)))})");
         if (f.From is not null) { parts.Add("ts >= @from"); Database.AddParam(cmd, "@from", f.From.Value.ToUnixTimeMilliseconds()); }
         if (f.To is not null) { parts.Add("ts < @to"); Database.AddParam(cmd, "@to", f.To.Value.ToUnixTimeMilliseconds()); }
 

@@ -90,7 +90,8 @@ public sealed class LogGenerator
             < 950 => AdminLoginFailed(now),
             < 975 => VpnEvent(now),
             < 985 => Virus(now),
-            < 995 => SystemPerf(now),
+            < 990 => SystemPerf(now),
+            < 996 => EmailFilter(now),
             _ => AdminLoginSuccess(now),
         };
     }
@@ -147,13 +148,28 @@ public sealed class LogGenerator
         var virus = Pick(Viruses);
         var src = LanIp();
         var sb = Header(now, "0211008192", "utm", "virus", "warning");
-        sb.Append($" eventtype=\"infected\" msg=\"File is infected.\" action=\"blocked\" service=\"HTTPS\" sessionid={NextSession()}");
+        sb.Append($" eventtype=\"infected\" msg=\"File is infected.\" action=\"blocked\" service=\"{(_rnd.Next(4) == 0 ? "SMTP" : "HTTPS")}\" sessionid={NextSession()}");
         sb.Append($" srcip={src} dstip={PublicIp()} srcport={_rnd.Next(49152, 65535)} dstport=443 srcintf=\"internal\" srcintfrole=\"lan\" dstintf=\"wan1\" dstintfrole=\"wan\"");
         sb.Append($" policyid=1 proto=6 direction=\"incoming\" filename=\"invoice_{_rnd.Next(1000, 9999)}.zip\" quarskip=\"File-was-not-quarantined\"");
         sb.Append($" virus=\"{virus}\" viruscat=\"Virus\" dtype=\"av-engine\" ref=\"http://www.fortinet.com/ve?vn={Uri.EscapeDataString(virus)}\"");
         sb.Append($" virusid={_rnd.Next(1_000_000, 9_999_999)} url=\"https://files.example.net/dl/invoice.zip\" profile=\"default\" agent=\"Chrome/120.0\" analyticssubmit=\"false\"");
         var user = Pick(LanUsers);
         if (user.Length > 0) sb.Append($" user=\"{user}\"");
+        return sb.ToString();
+    }
+
+    private static readonly string[] MailFrom = ["fatura@e-fatura-portal.xyz", "noreply@kargo-takip.top", "satis@tedarikci.com.tr", "info@banka-guvenlik.click", "ik@firma.com.tr"];
+    private static readonly string[] MailTo = ["muhasebe@firma.com.tr", "satis@firma.com.tr", "ik@firma.com.tr", "bt@firma.com.tr"];
+
+    public string EmailFilter(DateTimeOffset now)
+    {
+        var from = Pick(MailFrom);
+        var spam = from.EndsWith(".xyz", StringComparison.Ordinal) || from.EndsWith(".top", StringComparison.Ordinal) || from.EndsWith(".click", StringComparison.Ordinal);
+        var sb = Header(now, spam ? "0510020511" : "0508020491", "utm", "emailfilter", spam ? "notice" : "information");
+        sb.Append($" eventtype=\"{(spam ? "spam" : "smtp")}\" policyid=3 sessionid={NextSession()} srcip={PublicIp()} srcport={_rnd.Next(1024, 65535)} srcintf=\"wan1\" srcintfrole=\"wan\"");
+        sb.Append($" dstip=192.168.100.20 dstport=25 dstintf=\"internal\" dstintfrole=\"lan\" proto=6 service=\"SMTP\" profile=\"default\" action=\"{(spam ? (_rnd.Next(2) == 0 ? "blocked" : "tagged") : "log-only")}\"");
+        sb.Append($" from=\"{from}\" to=\"{Pick(MailTo)}\" sender=\"{from}\" recipient=\"{Pick(MailTo)}\" direction=\"incoming\" subject=\"{(spam ? "Hesabiniz askiya alindi" : "Siparis " + _rnd.Next(1000, 9999))}\" size=\"{_rnd.Next(2_000, 900_000)}\" attachment=\"{(_rnd.Next(3) == 0 ? "yes" : "no")}\"");
+        sb.Append($" msg=\"{(spam ? "SPAM: FortiGuard - AntiSpam ip check" : "general email log")}\"");
         return sb.ToString();
     }
 

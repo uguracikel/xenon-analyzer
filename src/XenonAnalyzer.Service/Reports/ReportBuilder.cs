@@ -48,6 +48,21 @@ public sealed class ReportDocument
 
 public sealed record ReportTemplate(string Id, string NameTr, string NameEn, string DescriptionTr);
 
+/// <summary>Kullanıcının hazır şablon bölümlerinden oluşturduğu özel rapor.</summary>
+public sealed class CustomReport
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
+    public string Name { get; set; } = "";
+    public string? Note { get; set; }
+    /// <summary>Sırasıyla eklenecek bölümler: "şablon" (tüm bölümleri) veya "şablon:Bölüm başlığı".</summary>
+    public List<string> Sections { get; set; } = [];
+}
+
+public sealed class CustomReportList
+{
+    public List<CustomReport> Reports { get; set; } = [];
+}
+
 public sealed record ReportRequest(string Template, DateTimeOffset From, DateTimeOffset To, IReadOnlyList<long>? DeviceIds, string Lang);
 
 /// <summary>Hazır rapor şablonlarını veriden üretir.</summary>
@@ -88,8 +103,51 @@ public sealed class ReportBuilder
         _metrics = metrics;
     }
 
+    public const string CustomKey = "report.custom";
+
+    public async Task<List<CustomReport>> GetCustomAsync(CancellationToken ct)
+        => (await Noc.JsonSetting.GetAsync<CustomReportList>(_alerts, CustomKey, ct).ConfigureAwait(false)).Reports;
+
+    public async Task SaveCustomAsync(List<CustomReport> list, CancellationToken ct)
+    {
+        foreach (var c in list)
+        {
+            if (string.IsNullOrWhiteSpace(c.Name)) throw new ArgumentException("Özel rapor adı gerekli.");
+            c.Sections = c.Sections.Where(x => Templates.Any(t => t.Id == x.Split(':', 2)[0])).Distinct().Take(40).ToList();
+            if (c.Sections.Count == 0) throw new ArgumentException($"'{c.Name}': en az bir bölüm seçin.");
+        }
+        await Noc.JsonSetting.SetAsync(_alerts, CustomKey, new CustomReportList { Reports = list }, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Bir şablonun bölüm başlıkları (özel rapor tasarımcısı için; boş aralıkla hızlıca üretilir).</summary>
+    public async Task<List<string>> SectionTitlesAsync(string template, string lang, CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var doc = await BuildAsync(new ReportRequest(template, now.AddHours(-1), now, null, lang), ct).ConfigureAwait(false);
+        return doc.Sections.Select(x => x.Title).ToList();
+    }
+
     public async Task<ReportDocument> BuildAsync(ReportRequest req, CancellationToken ct)
     {
+        if (req.Template.StartsWith("custom:", StringComparison.Ordinal))
+        {
+            var def = (await GetCustomAsync(ct).ConfigureAwait(false)).FirstOrDefault(c => "custom:" + c.Id == req.Template)
+                ?? throw new ArgumentException("Özel rapor bulunamadı: " + req.Template);
+            ReportDocument? result = null;
+            var cache = new Dictionary<string, ReportDocument>();
+            foreach (var sec in def.Sections)
+            {
+                var parts = sec.Split(':', 2);
+                if (!cache.TryGetValue(parts[0], out var sub))
+                    cache[parts[0]] = sub = await BuildAsync(req with { Template = parts[0] }, ct).ConfigureAwait(false);
+                result ??= new ReportDocument { Title = def.Name, Subtitle = sub.Subtitle, Lang = req.Lang, From = req.From, To = req.To, Footer = sub.Footer };
+                foreach (var x in sub.Sections.Where(x => parts.Length == 1 || x.Title == parts[1]))
+                    if (!result.Sections.Contains(x)) result.Sections.Add(x);
+            }
+            if (result is null) throw new ArgumentException("Özel raporda bölüm yok.");
+            if (!string.IsNullOrWhiteSpace(def.Note)) result.Sections.Insert(0, new ReportSection { Title = req.Lang == "en" ? "Note" : "Not", Note = def.Note });
+            return result;
+        }
         var tpl = Templates.FirstOrDefault(t => t.Id == req.Template) ?? throw new ArgumentException("Bilinmeyen rapor şablonu: " + req.Template);
         var en = req.Lang == "en";
         string T(string tr, string e) => en ? e : tr;

@@ -9,7 +9,7 @@ namespace XenonAnalyzer.Data;
 /// </summary>
 public sealed class Database
 {
-    public const int SchemaVersion = 6;
+    public const int SchemaVersion = 7;
 
     private readonly DbProviderFactory _factory;
     private readonly string _connectionString;
@@ -109,6 +109,17 @@ public sealed class Database
                 await ExecAsync(conn, sql, ct, tx).ConfigureAwait(false);
             }
             await ExecAsync(conn, "INSERT INTO schema_info (version) VALUES (6);", ct, tx).ConfigureAwait(false);
+            await tx.CommitAsync(ct).ConfigureAwait(false);
+        }
+
+        if (current < 7)
+        {
+            await using var tx = await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+            foreach (var sql in Schema.V7)
+            {
+                await ExecAsync(conn, sql, ct, tx).ConfigureAwait(false);
+            }
+            await ExecAsync(conn, "INSERT INTO schema_info (version) VALUES (7);", ct, tx).ConfigureAwait(false);
             await tx.CommitAsync(ct).ConfigureAwait(false);
         }
     }
@@ -276,6 +287,74 @@ internal static class Schema
             created INTEGER NOT NULL
         );
         """,
+    ];
+
+    public static readonly string[] V7 =
+    [
+        // Kullanıcı: iki aşamalı doğrulama (TOTP) ve kimlik kaynağı (yerel / LDAP)
+        "ALTER TABLE users ADD COLUMN totp_secret TEXT;",
+        "ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0;",
+        "ALTER TABLE users ADD COLUMN totp_last INTEGER;",
+        "ALTER TABLE users ADD COLUMN auth_source TEXT NOT NULL DEFAULT 'local';",
+        "CREATE INDEX ix_audit_ts ON audit_log (ts);",
+
+        // Vaka: ilk müdahale zamanı (MTTA) ve eskalasyon
+        "ALTER TABLE incidents ADD COLUMN ack_ts INTEGER;",
+        "ALTER TABLE incidents ADD COLUMN esc_level INTEGER NOT NULL DEFAULT 0;",
+        "ALTER TABLE incidents ADD COLUMN esc_ts INTEGER;",
+        "UPDATE incidents SET ack_ts = (SELECT MIN(n.ts) FROM incident_notes n WHERE n.incident_id = incidents.id AND n.kind = 'status') WHERE status <> 'open';",
+
+        // Cihaz izleme (ping / port / HTTP / SNMP / RTSP)
+        """
+        CREATE TABLE monitors (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            host TEXT NOT NULL,
+            port INTEGER,
+            path TEXT,
+            community TEXT,
+            device_type TEXT,
+            grp TEXT,
+            parent TEXT,
+            interval_sec INTEGER NOT NULL DEFAULT 60,
+            timeout_ms INTEGER NOT NULL DEFAULT 2000,
+            fail_threshold INTEGER NOT NULL DEFAULT 2,
+            enabled INTEGER NOT NULL DEFAULT 1,
+            tls_ignore INTEGER NOT NULL DEFAULT 0,
+            note TEXT,
+            created INTEGER NOT NULL,
+            status TEXT,
+            last_change INTEGER,
+            last_check INTEGER,
+            latency REAL,
+            last_error TEXT,
+            info TEXT
+        );
+        """,
+        "CREATE TABLE monitor_checks (monitor_id INTEGER NOT NULL, ts INTEGER NOT NULL, up INTEGER NOT NULL, latency REAL);",
+        "CREATE INDEX ix_monitor_checks ON monitor_checks (monitor_id, ts);",
+        "CREATE INDEX ix_monitor_checks_ts ON monitor_checks (ts);",
+        "CREATE TABLE monitor_events (id INTEGER PRIMARY KEY, monitor_id INTEGER NOT NULL, ts INTEGER NOT NULL, up INTEGER NOT NULL, message TEXT);",
+        "CREATE INDEX ix_monitor_events ON monitor_events (monitor_id, ts);",
+
+        // Bilgi bankası
+        """
+        CREATE TABLE kb_articles (
+            id INTEGER PRIMARY KEY,
+            title TEXT NOT NULL,
+            body TEXT NOT NULL,
+            rule_ids TEXT,
+            tags TEXT,
+            builtin INTEGER NOT NULL DEFAULT 0,
+            created INTEGER NOT NULL,
+            updated INTEGER NOT NULL,
+            author TEXT
+        );
+        """,
+
+        // Log bütünlüğü: günlük SHA-256 zinciri
+        "CREATE TABLE log_digests (day TEXT PRIMARY KEY, first_id INTEGER, last_id INTEGER, count INTEGER NOT NULL, hash TEXT NOT NULL, prev_hash TEXT, created INTEGER NOT NULL);",
     ];
 
     public static readonly string[] V6 =

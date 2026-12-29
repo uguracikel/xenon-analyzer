@@ -16,6 +16,8 @@ const ACTIONS: Record<string, string> = {
   email: 'E-posta gönder',
   telegram: 'Telegram mesajı gönder',
   webhook: 'Webhook çağır (Teams, Slack, kendi sisteminiz)',
+  sms: 'SMS gönder',
+  whatsapp: 'WhatsApp mesajı gönder',
   ai: 'Yapay zekâ incelemesini vakaya not olarak ekle',
 };
 const LEVEL_LABEL: Record<Level, string> = { Info: 'Bilgi', Warning: 'Uyarı', Critical: 'Kritik' };
@@ -99,6 +101,8 @@ export function Playbooks({ isAdmin }: { isAdmin: boolean }) {
                   </select>
                   {a.type === 'email' && <input placeholder="Alıcılar (boşsa bildirim ayarlarındaki)" value={a.to ?? ''} disabled={!isAdmin}
                     onChange={(e) => upd(i, { actions: p.actions.map((x, n) => (n === k ? { ...x, to: e.target.value } : x)) })} />}
+                  {(a.type === 'sms' || a.type === 'whatsapp') && <input placeholder="Telefonlar (boşsa bildirim ayarlarındaki)" value={a.to ?? ''} disabled={!isAdmin}
+                    onChange={(e) => upd(i, { actions: p.actions.map((x, n) => (n === k ? { ...x, to: e.target.value } : x)) })} />}
                   {a.type === 'webhook' && <input placeholder="https://..." value={a.url ?? ''} disabled={!isAdmin}
                     onChange={(e) => upd(i, { actions: p.actions.map((x, n) => (n === k ? { ...x, url: e.target.value } : x)) })} />}
                   {a.type === 'incident' && <input placeholder="Atanacak kişi (isteğe bağlı)" value={a.assignee ?? ''} disabled={!isAdmin}
@@ -117,6 +121,7 @@ export function Playbooks({ isAdmin }: { isAdmin: boolean }) {
             <tbody>{data.runs.map((r) => <tr key={r.id}><td className="small">{dt(r.ts)}</td><td>{r.playbookName}</td><td>{r.alertId ?? '—'}</td><td className="small wrap">{r.result}</td></tr>)}</tbody></table>
         )}
       </Card>
+      <Escalation isAdmin={isAdmin} />
       {isAdmin && <AiSettings />}
     </>
   );
@@ -156,6 +161,62 @@ function AiSettings() {
           <p><b>Gizlilik:</b> açıklama istendiğinde uyarı metni{ s.includeLogs ? ', ilgili IP/kullanıcı adlarını içeren son loglar' : ''} Anthropic'e gönderilir. Kapalıyken hiçbir veri dışarı çıkmaz. Anahtar Xenon'da şifreli saklanır.</p>
           <p>Otomasyonda "Yapay zekâ incelemesini vakaya not olarak ekle" eylemiyle ciddi olaylar otomatik incelenebilir.</p>
         </div>
+      </div>
+    </Card>
+  );
+}
+
+interface EscLevel { afterMinutes: number; condition: 'ack' | 'resolve'; minSeverity: Level; email?: string | null; phones?: string | null; telegram: boolean; whatsApp: boolean; whatsAppTo?: string | null }
+interface EscSettings { enabled: boolean; levels: EscLevel[]; autoAckAlerts: boolean; autoResolveIncidents: boolean; enabledSince?: string | null }
+
+function Escalation({ isAdmin }: { isAdmin: boolean }) {
+  const { data, error } = useApi<EscSettings>('/api/noc/escalation');
+  const [s, setS] = useState<EscSettings | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  useEffect(() => { if (data) setS(data); }, [data]);
+  if (error) return <ErrorBox error={error} />;
+  if (!s) return null;
+  const upd = (i: number, l: Partial<EscLevel>) => setS({ ...s, levels: s.levels.map((x, n) => (n === i ? { ...x, ...l } : x)) });
+  const save = async () => {
+    setMsg(null);
+    try { setS(await api.put<EscSettings>('/api/noc/escalation', s)); setMsg('Kaydedildi.'); }
+    catch (e) { setMsg(e instanceof Error ? e.message : String(e)); }
+  };
+  return (
+    <Card title="Eskalasyon ve otomatik kapatma" actions={isAdmin && <button className="btn primary small" type="button" onClick={save}>Kaydet</button>}>
+      <div className="form">
+        <label className="check"><input type="checkbox" checked={s.autoResolveIncidents} disabled={!isAdmin} onChange={(e) => setS({ ...s, autoResolveIncidents: e.target.checked })} />
+          Arıza düzelince (VPN/WAN tekrar açık, FortiGate'e yeniden ulaşıldı, izlenen cihaz tekrar yanıt veriyor) ilgili açık vakayı otomatik "çözüldü" yap</label>
+        <label className="check"><input type="checkbox" checked={s.autoAckAlerts} disabled={!isAdmin} onChange={(e) => setS({ ...s, autoAckAlerts: e.target.checked })} />
+          Arıza düzelince ilgili açık uyarıları otomatik onayla</label>
+        <div className="subpanel">
+          <label className="check"><input type="checkbox" checked={s.enabled} disabled={!isAdmin} onChange={(e) => setS({ ...s, enabled: e.target.checked })} />
+            <b>Eskalasyonu aç:</b>&nbsp;vaka belirlenen sürede ele alınmazsa veya çözülmezse bir üst kişiye haber ver</label>
+          <p className="muted small">Süreler vakanın açılışından itibaren sayılır. "Ele alınmadı": vaka hâlâ "Açık" durumda ve kimseye atanmamış. Yalnızca eskalasyon açıldıktan sonra açılan vakalar için çalışır.</p>
+          {s.levels.map((l, i) => (
+            <div key={i} className="esc-level">
+              <div className="esc-head"><b>Seviye {i + 1}</b>
+                {isAdmin && <a className="muted" onClick={() => setS({ ...s, levels: s.levels.filter((_, n) => n !== i) })}>✕ kaldır</a>}</div>
+              <div className="esc-grid">
+                <label>Süre (dk)<input type="number" min={1} value={l.afterMinutes} disabled={!isAdmin} onChange={(e) => upd(i, { afterMinutes: Number(e.target.value) || 1 })} /></label>
+                <label>Koşul<select value={l.condition} disabled={!isAdmin} onChange={(e) => upd(i, { condition: e.target.value as EscLevel['condition'] })}>
+                  <option value="ack">Hâlâ kimse ele almadıysa</option><option value="resolve">Hâlâ çözülmediyse</option></select></label>
+                <label>En düşük önem<select value={l.minSeverity} disabled={!isAdmin} onChange={(e) => upd(i, { minSeverity: e.target.value as Level })}>
+                  {(['Info', 'Warning', 'Critical'] as Level[]).map((v) => <option key={v} value={v}>{LEVEL_LABEL[v]}</option>)}</select></label>
+                <label>E-posta<input value={l.email ?? ''} disabled={!isAdmin} placeholder="mudur@firma.com.tr" onChange={(e) => upd(i, { email: e.target.value })} /></label>
+                <label>SMS (telefonlar)<input value={l.phones ?? ''} disabled={!isAdmin} placeholder="905321234567" onChange={(e) => upd(i, { phones: e.target.value })} /></label>
+                <label>WhatsApp<input value={l.whatsAppTo ?? ''} disabled={!isAdmin || !l.whatsApp} placeholder="boşsa ayarlardaki" onChange={(e) => upd(i, { whatsAppTo: e.target.value })} /></label>
+              </div>
+              <div style={{ display: 'flex', gap: 16 }}>
+                <label className="check"><input type="checkbox" checked={l.telegram} disabled={!isAdmin} onChange={(e) => upd(i, { telegram: e.target.checked })} /> Telegram</label>
+                <label className="check"><input type="checkbox" checked={l.whatsApp} disabled={!isAdmin} onChange={(e) => upd(i, { whatsApp: e.target.checked })} /> WhatsApp</label>
+              </div>
+            </div>
+          ))}
+          {isAdmin && s.levels.length < 5 && <button className="btn ghost small" type="button"
+            onClick={() => setS({ ...s, levels: [...s.levels, { afterMinutes: (s.levels[s.levels.length - 1]?.afterMinutes ?? 0) + 60, condition: 'resolve', minSeverity: 'Critical', telegram: false, whatsApp: false }] })}>+ Seviye</button>}
+        </div>
+        {msg && <span className={msg === 'Kaydedildi.' ? 'muted' : 'danger-text'}>{msg}</span>}
       </div>
     </Card>
   );

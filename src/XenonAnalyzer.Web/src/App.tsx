@@ -20,16 +20,28 @@ import { WanLan } from './pages/monitoring/WanLan';
 import { MonVpn } from './pages/monitoring/Vpn';
 import { Sessions } from './pages/monitoring/Sessions';
 import { DeviceReport } from './pages/monitoring/Report';
+import { Monitors } from './pages/noc/Monitors';
+import { Topology } from './pages/noc/Topology';
+import { Sla } from './pages/noc/Sla';
+import { ThreatMap } from './pages/soc/ThreatMap';
+import { Explorer as SocExplorer } from './pages/soc/Explorer';
+import { EmailSecurity } from './pages/soc/Email';
+import { Vulns } from './pages/soc/Vulns';
+import { Kb } from './pages/soc/Kb';
+import { MyDashboards } from './pages/MyDashboards';
+import { Admin } from './pages/Admin';
 import { Loading } from './components/all';
 import { useApi } from './hooks';
 
 export type Page = 'dashboard' | 'alerts' | 'attacks' | 'logins' | 'scans' | 'vpn' | 'web' | 'explorer' | 'ip' | 'devices' | 'status'
   | 'fg' | 'cpuram' | 'wanlan' | 'monvpn' | 'sessions' | 'security' | 'traffic' | 'report'
-  | 'incidents' | 'mitre' | 'intel' | 'shadow' | 'assets' | 'playbooks' | 'reports';
+  | 'incidents' | 'mitre' | 'intel' | 'shadow' | 'assets' | 'playbooks' | 'reports'
+  | 'monitors' | 'topology' | 'sla' | 'threatmap' | 'discover' | 'email' | 'vulns' | 'kb' | 'mydash' | 'admin';
 export type NavParams = Record<string, string | undefined>;
 export type Nav = (page: Page, params?: Record<string, string | number | undefined>) => void;
 
 const MENU: { page: Page; label: string; icon: string; section?: string }[] = [
+  { page: 'mydash', label: 'Panolarım', icon: '▣', section: 'Panolar' },
   { page: 'fg', label: 'Genel Bakış', icon: '◉', section: 'FortiGate Monitoring' },
   { page: 'devices', label: 'Firewall Cihazları', icon: '🛡' },
   { page: 'cpuram', label: 'CPU / RAM', icon: '📈' },
@@ -41,13 +53,21 @@ const MENU: { page: Page; label: string; icon: string; section?: string }[] = [
   { page: 'explorer', label: 'Syslog', icon: '☰' },
   { page: 'alerts', label: 'FortiGate Alerts', icon: '🔔' },
   { page: 'report', label: 'Device Reports', icon: '🖨' },
+  { page: 'monitors', label: 'Cihaz İzleme', icon: '📟', section: 'NOC' },
+  { page: 'topology', label: 'Topoloji', icon: '🕸' },
+  { page: 'sla', label: 'SLA / Performans', icon: '⏱' },
   { page: 'incidents', label: 'Vakalar', icon: '🗂', section: 'SOC' },
+  { page: 'threatmap', label: 'Tehdit Haritası', icon: '🗺' },
+  { page: 'discover', label: 'Keşif ve Davranış', icon: '🔎' },
   { page: 'intel', label: 'Tehdit İstihbaratı', icon: '☣' },
   { page: 'mitre', label: 'MITRE ATT&CK', icon: '▦' },
   { page: 'shadow', label: 'Shadow IT / Yapay Zekâ', icon: '🤖' },
   { page: 'assets', label: 'Varlık Envanteri', icon: '💻' },
+  { page: 'vulns', label: 'Zafiyetler', icon: '🩹' },
+  { page: 'email', label: 'E-posta Güvenliği', icon: '✉' },
   { page: 'playbooks', label: 'Otomasyon', icon: '⚡' },
   { page: 'reports', label: 'Raporlar', icon: '📄' },
+  { page: 'kb', label: 'Bilgi Bankası', icon: '📘' },
   { page: 'dashboard', label: 'Güvenlik Özeti', icon: '◎', section: 'Log Analizi' },
   { page: 'attacks', label: 'Saldırılar (IPS)', icon: '⚔' },
   { page: 'logins', label: 'Giriş Denemeleri', icon: '🔑' },
@@ -55,6 +75,7 @@ const MENU: { page: Page; label: string; icon: string; section?: string }[] = [
   { page: 'vpn', label: 'VPN Olayları', icon: '🔐' },
   { page: 'web', label: 'Web Kullanımı', icon: '🌍' },
   { page: 'status', label: 'Sistem Durumu', icon: '⚙', section: 'Xenon' },
+  { page: 'admin', label: 'Yönetim', icon: '👤' },
 ];
 
 const CONFIGS: Partial<Record<Page, EventsConfig>> = {
@@ -200,6 +221,16 @@ export function App() {
     : route.page === 'assets' ? <Assets nav={navAny} />
     : route.page === 'playbooks' ? <Playbooks isAdmin={me.role === 'admin'} />
     : route.page === 'reports' ? <Reports isAdmin={me.role === 'admin'} />
+    : route.page === 'monitors' ? <Monitors isAdmin={me.role === 'admin'} params={route.params as Record<string, string>} nav={navAny} />
+    : route.page === 'topology' ? <Topology nav={navAny} />
+    : route.page === 'sla' ? <Sla nav={navAny} />
+    : route.page === 'threatmap' ? <ThreatMap nav={navAny} />
+    : route.page === 'discover' ? <SocExplorer params={route.params as Record<string, string>} nav={navAny} />
+    : route.page === 'email' ? <EmailSecurity nav={navAny} />
+    : route.page === 'vulns' ? <Vulns isAdmin={me.role === 'admin'} nav={navAny} />
+    : route.page === 'kb' ? <Kb isAdmin={me.role === 'admin'} params={route.params as Record<string, string>} />
+    : route.page === 'mydash' ? <MyDashboards nav={navAny} />
+    : route.page === 'admin' ? <Admin me={me} params={route.params as Record<string, string>} />
     : route.page === 'devices' ? <Devices />
     : route.page === 'ip' ? <Events config={ipConfig} params={route.params} nav={nav} />
     : <Events config={CONFIGS[route.page]!} params={route.params} nav={nav} />;

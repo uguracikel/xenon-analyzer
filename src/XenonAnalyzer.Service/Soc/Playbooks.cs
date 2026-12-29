@@ -94,7 +94,7 @@ public sealed class PlaybookService : BackgroundService
             if (p.Actions.Count == 0) throw new ArgumentException($"'{p.Name}': en az bir eylem ekleyin.");
             foreach (var a in p.Actions)
             {
-                if (a.Type is not ("email" or "telegram" or "webhook" or "incident" or "ai")) throw new ArgumentException($"Bilinmeyen eylem: {a.Type}");
+                if (a.Type is not ("email" or "telegram" or "webhook" or "incident" or "ai" or "sms" or "whatsapp")) throw new ArgumentException($"Bilinmeyen eylem: {a.Type}");
                 if (a.Type == "webhook" && (!Uri.TryCreate(a.Url, UriKind.Absolute, out var u) || (u.Scheme != "https" && u.Scheme != "http")))
                     throw new ArgumentException($"'{p.Name}': webhook adresi geçerli bir http(s) adresi olmalı.");
             }
@@ -143,6 +143,12 @@ public sealed class PlaybookService : BackgroundService
                         break;
                     case "telegram":
                         results.Add("telegram:" + await _notify.TelegramAsync(ns, a, ct).ConfigureAwait(false));
+                        break;
+                    case "sms":
+                        results.Add("sms:" + await _notify.SmsAsync(ns, act.To, a, ct).ConfigureAwait(false));
+                        break;
+                    case "whatsapp":
+                        results.Add("whatsapp:" + await _notify.WhatsAppAsync(ns, act.To, a, ct).ConfigureAwait(false));
                         break;
                     case "webhook":
                         results.Add("webhook:" + await _notify.WebhookToAsync(act.Url!, a, ns.PanelUrl, ct).ConfigureAwait(false));

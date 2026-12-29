@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { api, qs } from '../api';
 import { useApi } from '../hooks';
+import { KbHint } from './soc/Kb';
 import { Card, Empty, ErrorBox, Loading } from '../components/all';
 import { dt, num } from '../format';
 import type { AlertRow } from './Alerts';
@@ -131,6 +132,7 @@ function IncidentDetail({ id, onChange, onClose, nav }: { id: number; onChange: 
           {i.mitre && <> · MITRE {(i.mitre ?? '').split(',').map((t) => <a key={t} className="mitre-chip" onClick={() => nav('alerts', { mitre: t })}>{t}</a>)}</>}
         </div>
         {msg && <div className="error">{msg}</div>}
+        <KbHint ruleIds={Array.from(new Set(data.alerts.map((a) => a.ruleId)))} nav={nav} />
       </div>
 
       <h4 className="sub" style={{ marginTop: 16 }}>Bağlı uyarılar ({data.alerts.length})</h4>

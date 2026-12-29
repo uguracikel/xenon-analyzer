@@ -91,6 +91,25 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<XenonAnalyzer.Serv
 builder.Services.AddSingleton<XenonAnalyzer.Service.Reports.ReportBuilder>();
 builder.Services.AddSingleton<XenonAnalyzer.Service.Reports.ReportService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<XenonAnalyzer.Service.Reports.ReportService>());
+// NOC ve platform: cihaz izleme, zafiyetler, eskalasyon, bilgi bankası, log bütünlüğü, yedek, log iletme, 2FA/LDAP
+builder.Services.AddSingleton<MonitorStore>();
+builder.Services.AddSingleton<KbStore>();
+builder.Services.AddSingleton<IntegrityStore>();
+builder.Services.AddSingleton<AnalyticsQuery>();
+builder.Services.AddSingleton<BackupStore>();
+builder.Services.AddSingleton<XenonAnalyzer.Service.Noc.MonitorService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<XenonAnalyzer.Service.Noc.MonitorService>());
+builder.Services.AddSingleton<XenonAnalyzer.Service.Noc.VulnService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<XenonAnalyzer.Service.Noc.VulnService>());
+builder.Services.AddSingleton<XenonAnalyzer.Service.Noc.EscalationService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<XenonAnalyzer.Service.Noc.EscalationService>());
+builder.Services.AddSingleton<XenonAnalyzer.Service.Noc.IntegrityService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<XenonAnalyzer.Service.Noc.IntegrityService>());
+builder.Services.AddSingleton<XenonAnalyzer.Service.Noc.LogForwarder>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<XenonAnalyzer.Service.Noc.LogForwarder>());
+builder.Services.AddSingleton<ILogObserver>(sp => sp.GetRequiredService<XenonAnalyzer.Service.Noc.LogForwarder>());
+builder.Services.AddSingleton<XenonAnalyzer.Service.Noc.LdapAuthenticator>();
+builder.Services.AddSingleton<XenonAnalyzer.Service.Noc.TotpService>();
 builder.Services.AddSingleton(_ => new XenonAnalyzer.Core.Alerts.AlertEngine());
 builder.Services.AddSingleton<ILogObserver>(sp => sp.GetRequiredService<XenonAnalyzer.Core.Alerts.AlertEngine>());
 builder.Services.AddSingleton<NotificationSettingsStore>();
@@ -155,6 +174,7 @@ var app = builder.Build();
 
 // ------------------------------------------------------------------ veritabanı
 await app.Services.GetRequiredService<Database>().InitializeAsync();
+await app.Services.GetRequiredService<KbStore>().SeedAsync(XenonAnalyzer.Service.Noc.KbDefaults.All(), app.Services.GetRequiredService<AlertStore>(), CancellationToken.None);
 
 // ------------------------------------------------------------------ ara katmanlar
 app.Use(async (ctx, next) =>
@@ -183,11 +203,30 @@ app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 
+// Denetim kaydı: oturum açmış kullanıcının yaptığı tüm değişiklik istekleri (gövde/şifre kaydedilmez)
+app.Use(async (ctx, next) =>
+{
+    await next();
+    var path = ctx.Request.Path.Value ?? "";
+    if (!path.StartsWith("/api/", StringComparison.Ordinal) || HttpMethods.IsGet(ctx.Request.Method) || HttpMethods.IsHead(ctx.Request.Method)) return;
+    if (ctx.User.Identity?.IsAuthenticated != true) return;
+    // Kendi kaydını yazan uçlar
+    if (path.StartsWith("/api/auth/", StringComparison.Ordinal) || path.StartsWith("/api/users", StringComparison.Ordinal)
+        || path.StartsWith("/api/account", StringComparison.Ordinal) || path.StartsWith("/api/backup/restore", StringComparison.Ordinal)) return;
+    try
+    {
+        await ctx.RequestServices.GetRequiredService<UserStore>().WriteAuditAsync(ctx.User.Identity.Name, ctx.Connection.RemoteIpAddress?.ToString(),
+            $"{ctx.Request.Method} {path}", $"HTTP {ctx.Response.StatusCode}", CancellationToken.None);
+    }
+    catch (Exception ex) { app.Logger.LogWarning(ex, "Denetim kaydı yazılamadı."); }
+});
+
 app.UseDefaultFiles();
 app.UseStaticFiles();
 
 Api.Map(app);
 SocApi.Map(app);
+NocApi.Map(app);
 app.MapFallbackToFile("index.html");
 
 app.Logger.LogInformation("Xenon Analyzer başladı. Panel: https://{Host}:{Port}", Dns.GetHostName(), appOptions.Web.HttpsPort);

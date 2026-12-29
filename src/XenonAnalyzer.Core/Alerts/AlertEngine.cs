@@ -304,6 +304,8 @@ public sealed class AlertEngine : ILogObserver
     /// <returns>Alarm üretildiyse true.</returns>
     public bool RaiseExternal(string ruleId, string key, string message, int count = 0, string? device = null)
     {
+        // Düzelme bildirimi kural kapalı olsa da yayınlanır (otomatik kapatma için)
+        if (RecoveryOf.TryGetValue(ruleId, out var failRule)) StateRecovered?.Invoke(failRule, key, message);
         Alert? alert = null;
         var now = _clock();
         lock (_gate)
@@ -322,6 +324,15 @@ public sealed class AlertEngine : ILogObserver
         AlertRaised?.Invoke(alert);
         return true;
     }
+
+    /// <summary>Düzelme kuralı → arıza kuralı eşlemesi (otomatik kapatma).</summary>
+    public static readonly IReadOnlyDictionary<string, string> RecoveryOf = new Dictionary<string, string>
+    {
+        ["fg-vpn-up"] = "fg-vpn-down", ["fg-wan-up"] = "fg-wan-down", ["fg-reachable"] = "fg-unreachable", ["mon-up"] = "mon-down",
+    };
+
+    /// <summary>Bir arıza durumu düzeldi: (arıza kuralı, anahtar, mesaj).</summary>
+    public event Action<string, string, string>? StateRecovered;
 
     /// <summary>Kuralı döndürür (kapalıysa null).</summary>
     public AlertRule? EnabledRule(string ruleId)
@@ -520,6 +531,36 @@ public sealed class AlertEngine : ILogObserver
             Id = "shadow-ai-upload", BuiltIn = true, Name = "Yapay zekâ / dosya paylaşım servisine büyük yükleme", Level = AlertLevel.Warning,
             Description = "Bir cihaz son bir saatte yapay zekâ veya dosya paylaşım servislerine 'Eşik' MB'tan fazla veri yükledi (şirket verisi dışarı çıkıyor olabilir).",
             Type = AlertRuleType.State, Metric = "shadow-upload", MetricThreshold = 100, CooldownMinutes = 360,
+        },
+        new()
+        {
+            Id = "mon-down", BuiltIn = true, Name = "İzlenen cihaz erişilemiyor", Level = AlertLevel.Critical,
+            Description = "Cihaz İzleme'deki bir cihaz (sunucu, switch, kamera, NVR, yazıcı...) art arda kontrollerde yanıt vermedi.",
+            Type = AlertRuleType.State, Metric = "mon-down", CooldownMinutes = 30,
+        },
+        new()
+        {
+            Id = "mon-up", BuiltIn = true, Name = "İzlenen cihaz tekrar erişilebilir", Level = AlertLevel.Info,
+            Description = "Erişilemeyen cihaz tekrar yanıt veriyor (arızanın bittiğini bildirir).",
+            Type = AlertRuleType.State, Metric = "mon-up", CooldownMinutes = 5,
+        },
+        new()
+        {
+            Id = "vuln-kev", BuiltIn = true, Name = "FortiGate sürümünde aktif istismar edilen açık", Level = AlertLevel.Critical,
+            Description = "Cihazın FortiOS sürümünü etkileyen ve CISA KEV listesinde (saldırganların aktif kullandığı) bulunan bir açık var. Firmware güncellemesi gerekir.",
+            Type = AlertRuleType.State, Metric = "vuln-kev", CooldownMinutes = 7 * 24 * 60,
+        },
+        new()
+        {
+            Id = "vuln-critical", BuiltIn = true, Name = "FortiGate sürümünde kritik açık", Level = AlertLevel.Warning,
+            Description = "Cihazın FortiOS sürümünü etkileyen CVSS 9.0 ve üzeri yeni bir açık bulundu.",
+            Type = AlertRuleType.State, Metric = "vuln-critical", CooldownMinutes = 7 * 24 * 60,
+        },
+        new()
+        {
+            Id = "eol-os", BuiltIn = true, Name = "Desteği bitmiş işletim sistemi", Level = AlertLevel.Warning, Enabled = false,
+            Description = "Ağda güvenlik güncellemesi almayan bir işletim sistemi (ör. Windows 7) görüldü.",
+            Type = AlertRuleType.State, Metric = "eol-os", CooldownMinutes = 30 * 24 * 60,
         },
         new()
         {

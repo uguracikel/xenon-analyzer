@@ -1,11 +1,14 @@
 import { useEffect, useRef } from 'react';
 import * as echarts from 'echarts/core';
-import { BarChart, LineChart, PieChart } from 'echarts/charts';
-import { GridComponent, TooltipComponent, LegendComponent, DataZoomComponent } from 'echarts/components';
+import { BarChart, LineChart, PieChart, GraphChart, MapChart, LinesChart, EffectScatterChart, ScatterChart, HeatmapChart } from 'echarts/charts';
+import { GridComponent, TooltipComponent, LegendComponent, DataZoomComponent, GeoComponent, VisualMapComponent } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
 import type { EChartsCoreOption } from 'echarts/core';
 
-echarts.use([BarChart, LineChart, PieChart, GridComponent, TooltipComponent, LegendComponent, DataZoomComponent, CanvasRenderer]);
+echarts.use([BarChart, LineChart, PieChart, GraphChart, MapChart, LinesChart, EffectScatterChart, ScatterChart, HeatmapChart,
+  GridComponent, TooltipComponent, LegendComponent, DataZoomComponent, GeoComponent, VisualMapComponent, CanvasRenderer]);
+
+export { echarts };
 
 /** ECharts sarmalayıcı. Seçenekler değiştikçe grafiği günceller, boyut değişimine uyum sağlar. */
 export function Chart({ option, height = 260, onClick }: { option: EChartsCoreOption; height?: number; onClick?: (name: string) => void }) {
@@ -31,7 +34,11 @@ export function Chart({ option, height = 260, onClick }: { option: EChartsCoreOp
 
   useEffect(() => {
     if (!chart.current || !onClick) return;
-    const h = (p: { name?: string }) => { if (p.name) onClick(p.name); };
+    const h = (p: { name?: string; data?: unknown }) => {
+      const d = p.data as { id?: string } | null | undefined;
+      const k = (d && typeof d === 'object' && typeof d.id === 'string' ? d.id : undefined) ?? p.name;
+      if (k) onClick(k);
+    };
     chart.current.on('click', h);
     return () => {
       chart.current?.off('click', h);

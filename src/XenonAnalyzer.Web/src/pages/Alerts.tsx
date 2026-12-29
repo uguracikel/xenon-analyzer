@@ -25,6 +25,8 @@ interface NotifySettings {
   telegram: Channel & { botToken?: string; chatId?: string };
   email: Channel & { host?: string; port: number; useTls: boolean; ssl?: boolean; username?: string; password?: string; from?: string; to?: string };
   webhook: Channel & { url?: string };
+  sms: Channel & { url?: string; method: string; body?: string; contentType: string; authHeader?: string; recipients?: string };
+  whatsApp: Channel & { token?: string; phoneNumberId?: string; recipients?: string; templateName?: string; templateLang: string };
   panelUrl?: string;
 }
 
@@ -114,6 +116,7 @@ function AlertList({ params, nav }: { params?: Record<string, string>; nav?: (p:
                   <td className="small">
                     {(a.mitre ?? '').split(',').filter(Boolean).map((t) => <a key={t} className="mitre-chip" onClick={() => nav?.('alerts', { mitre: t })} title="Bu tekniğe ait uyarılar">{t}</a>)}
                     {a.incidentId ? <a className="inc-chip" onClick={() => nav?.('incidents', { id: String(a.incidentId) })}>Vaka #{a.incidentId}</a> : null}
+                    <a className="kb-chip" onClick={() => nav?.('kb', { rule: a.ruleId })} title="Bilgi bankası: bu uyarı için müdahale adımları">📘</a>
                   </td>
                   <td className="small muted">{a.notifyResult ?? '—'}</td>
                   <td style={{ whiteSpace: 'nowrap' }}>
@@ -355,6 +358,41 @@ function Notify() {
           </div>
         </Card>
       </div>
+      <div className="grid2">
+        <Card title={<label className="check"><input type="checkbox" checked={s.sms.enabled} onChange={(e) => setS({ ...s, sms: { ...s.sms, enabled: e.target.checked } })} /> SMS</label>}>
+          <div className="form">
+            <label>SMS ağ geçidi adresi<input type="password" value={s.sms.url ?? ''} onChange={(e) => setS({ ...s, sms: { ...s.sms, url: e.target.value } })} placeholder="https://api.saglayici.com/sms?user=..&pass=..&gsm={phone}&msg={message}" autoComplete="off" /></label>
+            <div className="row2">
+              <label>Yöntem<select value={s.sms.method} onChange={(e) => setS({ ...s, sms: { ...s.sms, method: e.target.value } })}><option value="GET">GET</option><option value="POST">POST</option></select></label>
+              <label>Authorization başlığı (isteğe bağlı)<input type="password" value={s.sms.authHeader ?? ''} onChange={(e) => setS({ ...s, sms: { ...s.sms, authHeader: e.target.value } })} placeholder="Bearer ... / Basic ..." autoComplete="off" /></label>
+            </div>
+            {s.sms.method === 'POST' && (
+              <>
+                <label>İçerik türü<input value={s.sms.contentType} onChange={(e) => setS({ ...s, sms: { ...s.sms, contentType: e.target.value } })} /></label>
+                <label>Gövde şablonu<textarea rows={3} value={s.sms.body ?? ''} onChange={(e) => setS({ ...s, sms: { ...s.sms, body: e.target.value } })} placeholder={'{"to":"{phone}","text":"{message}"}'} /></label>
+              </>
+            )}
+            <label>Telefon numaraları (virgülle)<input value={s.sms.recipients ?? ''} onChange={(e) => setS({ ...s, sms: { ...s.sms, recipients: e.target.value } })} placeholder="905321234567, 905441234567" /></label>
+            <p className="muted small">Netgsm, İleti Merkezi, Twilio gibi HTTP API'si olan her sağlayıcı kullanılabilir. Adreste/gövdede <code>{'{phone}'}</code> ve <code>{'{message}'}</code> yer tutucuları doldurulur. Adres API şifresi içerebileceği için şifreli saklanır.</p>
+            <RuleChooser rules={rules.data} ch={s.sms} onChange={(c) => setS({ ...s, sms: { ...s.sms, ...c } })} compact />
+          </div>
+        </Card>
+        <Card title={<label className="check"><input type="checkbox" checked={s.whatsApp.enabled} onChange={(e) => setS({ ...s, whatsApp: { ...s.whatsApp, enabled: e.target.checked } })} /> WhatsApp</label>}>
+          <div className="form">
+            <div className="row2">
+              <label>Telefon numarası kimliği<input value={s.whatsApp.phoneNumberId ?? ''} onChange={(e) => setS({ ...s, whatsApp: { ...s.whatsApp, phoneNumberId: e.target.value } })} placeholder="ör. 1234567890" /></label>
+              <label>Erişim anahtarı<input type="password" value={s.whatsApp.token ?? ''} onChange={(e) => setS({ ...s, whatsApp: { ...s.whatsApp, token: e.target.value } })} autoComplete="off" /></label>
+            </div>
+            <div className="row2">
+              <label>Şablon adı (önerilir)<input value={s.whatsApp.templateName ?? ''} onChange={(e) => setS({ ...s, whatsApp: { ...s.whatsApp, templateName: e.target.value } })} placeholder="xenon_alarm" /></label>
+              <label>Şablon dili<input value={s.whatsApp.templateLang} onChange={(e) => setS({ ...s, whatsApp: { ...s.whatsApp, templateLang: e.target.value } })} /></label>
+            </div>
+            <label>Alıcı numaralar (virgülle)<input value={s.whatsApp.recipients ?? ''} onChange={(e) => setS({ ...s, whatsApp: { ...s.whatsApp, recipients: e.target.value } })} placeholder="905321234567" /></label>
+            <p className="muted small">Meta WhatsApp Business Cloud API kullanılır. İşletmenin başlattığı mesajlar için Meta'da onaylı, tek gövde parametreli (<code>{'{{1}}'}</code>) bir şablon gerekir; şablon boşsa düz metin gönderilir ve yalnızca alıcı son 24 saatte size yazdıysa iletilir.</p>
+            <RuleChooser rules={rules.data} ch={s.whatsApp} onChange={(c) => setS({ ...s, whatsApp: { ...s.whatsApp, ...c } })} compact />
+          </div>
+        </Card>
+      </div>
       <Card>
         <div className="form" style={{ maxWidth: 560 }}>
           <label>Panel adresi (bildirimlere "Panelde aç" bağlantısı eklenir, isteğe bağlı)<input value={s.panelUrl ?? ''} onChange={(e) => setS({ ...s, panelUrl: e.target.value })} placeholder="https://192.168.100.55:8443" /></label>
@@ -376,6 +414,7 @@ const RULE_GROUPS: { title: string; ids: string[] }[] = [
   { title: 'İnternet / bağlantı', ids: ['fg-wan-down', 'fg-wan-up', 'fg-unreachable', 'fg-reachable', 'device-silent'] },
   { title: 'Cihaz sağlığı', ids: ['fg-cpu', 'fg-mem', 'fg-sessions', 'fg-ha-change'] },
   { title: 'Yönetim', ids: ['admin-login', 'config-change'] },
+  { title: 'Cihaz izleme ve zafiyet', ids: ['mon-down', 'mon-up', 'vuln-kev', 'vuln-critical', 'eol-os'] },
 ];
 
 function RuleChooser({ rules, ch, onChange, compact }: { rules: Rule[]; ch: Channel; onChange: (c: Partial<Channel>) => void; compact?: boolean }) {

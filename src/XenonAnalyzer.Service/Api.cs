@@ -11,7 +11,7 @@ using XenonAnalyzer.Data;
 
 namespace XenonAnalyzer.Service;
 
-public sealed record LoginRequest(string Username, string Password);
+public sealed record LoginRequest(string Username, string Password, string? Code = null);
 public sealed record SetupRequest(string Username, string Password);
 public sealed record DeviceRequest(string Name, string Host, int? Port, string? SyslogSource, string? ApiToken,
     string? ApiUser = null, string? Vdom = null, bool? MonitorEnabled = null, int? PollSeconds = null);
@@ -46,32 +46,78 @@ public static class Api
             return Results.Ok();
         }).RequireRateLimiting("login");
 
-        api.MapPost("/auth/login", async (LoginRequest req, HttpContext http, UserStore users, CancellationToken ct) =>
+        api.MapPost("/auth/login", async (LoginRequest req, HttpContext http, UserStore users, Noc.LdapAuthenticator ldap, Noc.TotpService totp, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(req.Username) || string.IsNullOrEmpty(req.Password))
                 return Results.Problem("Kullanıcı adı ve şifre gerekli.", statusCode: 400);
 
-            var (result, user) = await users.VerifyAsync(req.Username, req.Password, ct);
             var ip = ClientIp(http);
-            switch (result)
+            var source = await users.GetSourceAsync(req.Username, ct);
+            AppUser? user = null;
+
+            // Yerel tabloda olmayan veya LDAP kaynaklı kullanıcılar LDAP ile doğrulanır (yerel hesaplar asla LDAP'a gitmez)
+            if (source is null or UserStore.SourceLdap)
             {
-                case LoginResult.LockedOut:
-                    await users.WriteAuditAsync(req.Username, ip, "login-locked", null, ct);
-                    return Results.Problem("Çok fazla başarısız deneme. Hesap 15 dakika kilitlendi.", statusCode: 429);
-                case LoginResult.InvalidCredentials:
-                    await users.WriteAuditAsync(req.Username, ip, "login-failed", null, ct);
+                var ls = await ldap.GetAsync(ct);
+                if (ls.Enabled)
+                {
+                    if (source is not null && await users.IsLockedAsync(req.Username, ct))
+                        return Results.Problem("Çok fazla başarısız deneme. Hesap 15 dakika kilitlendi.", statusCode: 429);
+                    var (role, error) = await ldap.AuthenticateAsync(ls, req.Username.Trim(), req.Password, ct);
+                    if (role is null)
+                    {
+                        if (source is not null) await users.RecordFailureAsync(req.Username, ct);
+                        await users.WriteAuditAsync(req.Username, ip, "login-failed", "LDAP: " + error, ct);
+                        return Results.Problem("Kullanıcı adı veya şifre hatalı.", statusCode: 401);
+                    }
+                    user = await users.EnsureExternalUserAsync(req.Username.Trim(), role, UserStore.SourceLdap, ct);
+                }
+                else if (source is not null)
+                {
+                    await users.WriteAuditAsync(req.Username, ip, "login-failed", "LDAP kapalı", ct);
                     return Results.Problem("Kullanıcı adı veya şifre hatalı.", statusCode: 401);
+                }
+            }
+
+            if (user is null)
+            {
+                var (result, local) = await users.VerifyAsync(req.Username, req.Password, ct);
+                switch (result)
+                {
+                    case LoginResult.LockedOut:
+                        await users.WriteAuditAsync(req.Username, ip, "login-locked", null, ct);
+                        return Results.Problem("Çok fazla başarısız deneme. Hesap 15 dakika kilitlendi.", statusCode: 429);
+                    case LoginResult.InvalidCredentials:
+                        await users.WriteAuditAsync(req.Username, ip, "login-failed", null, ct);
+                        return Results.Problem("Kullanıcı adı veya şifre hatalı.", statusCode: 401);
+                }
+                user = local!;
+            }
+
+            // İki aşamalı doğrulama
+            if (await totp.IsEnabledAsync(user.Username, ct))
+            {
+                if (totp.IsThrottled(user.Username))
+                    return Results.Problem("Çok fazla hatalı doğrulama kodu. 15 dakika sonra tekrar deneyin.", statusCode: 429);
+                if (string.IsNullOrWhiteSpace(req.Code)) return Results.Ok(new { totpRequired = true });
+                if (!await totp.VerifyAsync(user.Username, req.Code, ct))
+                {
+                    totp.Fail(user.Username);
+                    await users.WriteAuditAsync(user.Username, ip, "login-2fa-failed", null, ct);
+                    return Results.Problem("Doğrulama kodu hatalı veya süresi geçmiş.", statusCode: 401);
+                }
+                totp.Reset(user.Username);
             }
 
             var claims = new List<Claim>
             {
-                new(ClaimTypes.NameIdentifier, user!.Id.ToString()),
+                new(ClaimTypes.NameIdentifier, user.Id.ToString()),
                 new(ClaimTypes.Name, user.Username),
                 new(ClaimTypes.Role, user.Role),
             };
             var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme));
             await http.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, principal);
-            await users.WriteAuditAsync(user.Username, ip, "login", null, ct);
+            await users.WriteAuditAsync(user.Username, ip, "login", source == UserStore.SourceLdap || (source is null) ? "LDAP" : null, ct);
             return Results.Ok(new { user.Username, user.Role, lastLogin = user.LastLogin });
         }).RequireRateLimiting("login");
 
@@ -519,7 +565,7 @@ public static class Api
         return remote is not null && System.Net.IPAddress.IsLoopback(remote);
     }
 
-    private static string? ClientIp(HttpContext http) => http.Connection.RemoteIpAddress?.ToString();
+    internal static string? ClientIp(HttpContext http) => http.Connection.RemoteIpAddress?.ToString();
 
     private static long? FreeDisk(string path)
     {
