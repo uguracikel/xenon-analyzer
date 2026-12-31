@@ -27,6 +27,7 @@ import { ThreatMap } from './pages/soc/ThreatMap';
 import { Explorer as SocExplorer } from './pages/soc/Explorer';
 import { EmailSecurity } from './pages/soc/Email';
 import { Vulns } from './pages/soc/Vulns';
+import { ConfigAudit } from './pages/soc/ConfigAudit';
 import { Kb } from './pages/soc/Kb';
 import { MyDashboards } from './pages/MyDashboards';
 import { Admin } from './pages/Admin';
@@ -36,11 +37,11 @@ import { useApi } from './hooks';
 export type Page = 'dashboard' | 'alerts' | 'attacks' | 'logins' | 'scans' | 'vpn' | 'web' | 'explorer' | 'ip' | 'devices' | 'status'
   | 'fg' | 'cpuram' | 'wanlan' | 'monvpn' | 'sessions' | 'security' | 'traffic' | 'report'
   | 'incidents' | 'mitre' | 'intel' | 'shadow' | 'assets' | 'playbooks' | 'reports'
-  | 'monitors' | 'topology' | 'sla' | 'threatmap' | 'discover' | 'email' | 'vulns' | 'kb' | 'mydash' | 'admin';
+  | 'monitors' | 'topology' | 'sla' | 'threatmap' | 'discover' | 'email' | 'vulns' | 'confaudit' | 'kb' | 'mydash' | 'admin';
 export type NavParams = Record<string, string | undefined>;
 export type Nav = (page: Page, params?: Record<string, string | number | undefined>) => void;
 
-const MENU: { page: Page; label: string; icon: string; section?: string }[] = [
+const MENU: { page: Page; label: string; icon: string; section?: string; admin?: boolean }[] = [
   { page: 'mydash', label: 'Panolarım', icon: '▣', section: 'Panolar' },
   { page: 'fg', label: 'Genel Bakış', icon: '◉', section: 'FortiGate Monitoring' },
   { page: 'devices', label: 'Firewall Cihazları', icon: '🛡' },
@@ -64,6 +65,7 @@ const MENU: { page: Page; label: string; icon: string; section?: string }[] = [
   { page: 'shadow', label: 'Shadow IT / Yapay Zekâ', icon: '🤖' },
   { page: 'assets', label: 'Varlık Envanteri', icon: '💻' },
   { page: 'vulns', label: 'Zafiyetler', icon: '🩹' },
+  { page: 'confaudit', label: 'Yapılandırma Denetimi', icon: '✅', admin: true },
   { page: 'email', label: 'E-posta Takibi', icon: '✉' },
   { page: 'playbooks', label: 'Otomasyon', icon: '⚡' },
   { page: 'reports', label: 'Raporlar', icon: '📄' },
@@ -228,6 +230,7 @@ export function App() {
     : route.page === 'discover' ? <SocExplorer params={route.params as Record<string, string>} nav={navAny} />
     : route.page === 'email' ? <EmailSecurity nav={navAny} />
     : route.page === 'vulns' ? <Vulns isAdmin={me.role === 'admin'} nav={navAny} />
+    : route.page === 'confaudit' ? <ConfigAudit isAdmin={me.role === 'admin'} params={route.params as Record<string, string>} nav={navAny} />
     : route.page === 'kb' ? <Kb isAdmin={me.role === 'admin'} params={route.params as Record<string, string>} />
     : route.page === 'mydash' ? <MyDashboards nav={navAny} />
     : route.page === 'admin' ? <Admin me={me} params={route.params as Record<string, string>} />
@@ -240,7 +243,7 @@ export function App() {
       <aside className="side">
         <div className="brand"><span className="logo">X</span> Xenon Analyzer</div>
         <nav>
-          {MENU.map((m) => (
+          {MENU.filter((m) => !m.admin || me.role === 'admin').map((m) => (
             <div key={m.page} className="nav-item">
             {m.section && <div className="nav-section">{m.section}</div>}
             <a className={route.page === m.page ? 'on' : ''} onClick={() => nav(m.page)}>

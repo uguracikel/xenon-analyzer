@@ -98,6 +98,8 @@ builder.Services.AddSingleton<IntegrityStore>();
 builder.Services.AddSingleton<AnalyticsQuery>();
 builder.Services.AddSingleton<MailQuery>();
 builder.Services.AddSingleton<BackupStore>();
+builder.Services.AddSingleton<ConfigAuditStore>();
+builder.Services.AddSingleton<XenonAnalyzer.Service.Noc.ConfigAuditService>();
 builder.Services.AddSingleton<XenonAnalyzer.Service.Noc.MonitorService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<XenonAnalyzer.Service.Noc.MonitorService>());
 builder.Services.AddSingleton<XenonAnalyzer.Service.Noc.VulnService>();
@@ -228,6 +230,7 @@ app.UseStaticFiles();
 Api.Map(app);
 SocApi.Map(app);
 NocApi.Map(app);
+ConfigAuditApi.Map(app);
 app.MapFallbackToFile("index.html");
 
 app.Logger.LogInformation("Xenon Analyzer başladı. Panel: https://{Host}:{Port}", Dns.GetHostName(), appOptions.Web.HttpsPort);

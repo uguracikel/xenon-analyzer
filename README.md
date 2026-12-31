@@ -43,6 +43,13 @@ FortiGate güvenlik duvarlarından **syslog** ile log toplayan, saklayan ve Fort
 
 Yeni uyarılar: tehdit listesi eşleşmesi, korelasyonlar (kaba kuvvet → başarılı giriş, tarama → saldırı, virüs → zararlı sunucu), olağandışı yükleme/indirme/bağlantı sayısı (cihazın kendi 14 günlük geçmişine göre), yapay zekâ/dosya paylaşımına büyük yükleme, ağda yeni cihaz.
 
+**Yapılandırma Denetimi** (v0.9.0): FortiGate yedeğini (`.conf`) çevrimdışı inceler.
+
+- Kurallar (internete açık servis, her şeye izin, profilsiz veya logsuz kural, hiç çalışmayan ve gereksiz kural), yönetim erişimi, API kullanıcıları, SNMP, VPN şifrelemesi, iki aşamalı giriş, LDAP, loglama ve ana internet yolunu ezebilecek yedek hat.
+- İki yedek arasındaki farklar, önceki denetime göre yeni ve kapanan bulgular, gerekçeli risk kabulü, HTML/PDF rapor.
+- Cihaza bağlanmaz ve hiçbir ayar yazmaz. Ham yedek saklanmaz; parola, anahtar, sertifika ve SNMP community değerleri okuma sırasında atılır, karşılaştırma özeti şifrelenir. Sayfa yalnızca yöneticilere açıktır.
+- Yedekte yazmayan ayarlar için FortiOS 7.4 varsayılanları esas alınır. Puan Xenon'un kendi değerlendirmesidir.
+
 **Log Analizi**: Güvenlik Özeti, Saldırılar (IPS), Giriş Denemeleri, Taramalar, VPN Olayları, Web Kullanımı. **Xenon**: Sistem Durumu.
 
 ### Salt okunur ilke

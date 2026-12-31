@@ -9,7 +9,7 @@ namespace XenonAnalyzer.Data;
 /// </summary>
 public sealed class Database
 {
-    public const int SchemaVersion = 7;
+    public const int SchemaVersion = 8;
 
     private readonly DbProviderFactory _factory;
     private readonly string _connectionString;
@@ -120,6 +120,17 @@ public sealed class Database
                 await ExecAsync(conn, sql, ct, tx).ConfigureAwait(false);
             }
             await ExecAsync(conn, "INSERT INTO schema_info (version) VALUES (7);", ct, tx).ConfigureAwait(false);
+            await tx.CommitAsync(ct).ConfigureAwait(false);
+        }
+
+        if (current < 8)
+        {
+            await using var tx = await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+            foreach (var sql in Schema.V8)
+            {
+                await ExecAsync(conn, sql, ct, tx).ConfigureAwait(false);
+            }
+            await ExecAsync(conn, "INSERT INTO schema_info (version) VALUES (8);", ct, tx).ConfigureAwait(false);
             await tx.CommitAsync(ct).ConfigureAwait(false);
         }
     }
@@ -285,6 +296,34 @@ internal static class Schema
             last_check INTEGER,
             last_status TEXT,
             created INTEGER NOT NULL
+        );
+        """,
+    ];
+
+    public static readonly string[] V8 =
+    [
+        // Yapılandırma denetimi: ham yedek saklanmaz; yalnızca bulgular ve gizli değerleri çıkarılmış, şifreli karşılaştırma özeti
+        """
+        CREATE TABLE config_audits (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            device TEXT NOT NULL,
+            ts INTEGER NOT NULL,
+            by_user TEXT,
+            file_name TEXT,
+            sha256 TEXT NOT NULL,
+            result TEXT NOT NULL,          -- AuditResult (JSON)
+            snapshot TEXT NOT NULL         -- ConfigSnapshot (gzip + DataProtection)
+        );
+        """,
+        "CREATE INDEX ix_config_audits_dev ON config_audits (device, ts);",
+        """
+        CREATE TABLE config_accepts (
+            device TEXT NOT NULL,
+            key TEXT NOT NULL,
+            note TEXT NOT NULL,
+            by_user TEXT,
+            ts INTEGER NOT NULL,
+            PRIMARY KEY (device, key)
         );
         """,
     ];
