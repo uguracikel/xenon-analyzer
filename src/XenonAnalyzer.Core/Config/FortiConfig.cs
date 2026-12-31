@@ -160,7 +160,7 @@ public sealed partial class FortiConfig
             {
                 if (c == '\\' && i < s.Length) sb.Append(s[i++]);
                 else if (c == '"') quoted = false;
-                else sb.Append(c);
+                else if (c != '\r') sb.Append(c);
                 continue;
             }
             if (c == '\n') break;

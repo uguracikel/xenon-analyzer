@@ -7,7 +7,7 @@ namespace XenonAnalyzer.Core.Tests;
 public class ConfigAuditTests
 {
     // Örnek veriler uydurmadır (RFC 5737 belge adresleri); gerçek cihaz yedeği değildir.
-    internal const string Sample = """
+    internal static readonly string Sample = """
         #config-version=FGT80F-7.4.13-FW-build2933-260801:opmode=0:vdom=0:user=admin
         #conf_file_ver=123456
         config system global
@@ -201,7 +201,7 @@ public class ConfigAuditTests
                 set service "ALL"
             next
         end
-        """;
+        """.ReplaceLineEndings("\n");
 
     private static AuditResult Audit(string conf) => ConfigAudit.Run(FortiConfig.Parse(conf), new DateTime(2026, 12, 31));
     private static AuditFinding? F(AuditResult r, string check, string? target = null) => r.Findings.FirstOrDefault(f => f.Check == check && (target is null || f.Target.Contains(target)));
@@ -385,6 +385,8 @@ public class ConfigAuditTests
         Assert.Contains(d, x => x.Kind == "added" && x.Path.EndsWith("Yeni-Nesne"));
         Assert.Contains(d, x => x.Kind == "removed" && x.Path.EndsWith("Bos-Nesne"));
         Assert.Empty(ConfigDiff.Compare(a, a));
+        // Windows satır sonlarıyla kaydedilmiş aynı yedek fark üretmez
+        Assert.Empty(ConfigDiff.Compare(a, FortiConfig.Parse(Sample.Replace("\n", "\r\n")).ToSnapshot()));
     }
 
     [Fact]
